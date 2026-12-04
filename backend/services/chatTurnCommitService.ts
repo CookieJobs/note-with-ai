@@ -1,3 +1,6 @@
+import Chat from '../models/Chat';
+import { ErrorHandler } from '../utils/errorHandler';
+import { answerProactiveQuestion } from './proactiveQuestionAnswer';
 import { IMessage } from '../types';
 import { chatRelatedNoteRecallService } from './chatRelatedNoteRecallService';
 import { chatService } from './chatService';
@@ -14,6 +17,7 @@ type StreamAndCommitInput = {
   retryOfRequestId?: string;
   title?: string;
   sourceNoteId?: string;
+  questionId?: string;
   onChunk: (chunk: string) => boolean;
   onAborted?: () => Promise<void> | void;
 };
@@ -45,9 +49,13 @@ class ChatTurnCommitService {
     retryOfRequestId,
     title,
     sourceNoteId,
+    questionId,
     onChunk,
     onAborted,
   }: StreamAndCommitInput): Promise<StreamAndCommitResult> {
+    if (questionId) {
+      return answerProactiveQuestion({ userId, questionId, requestId, sessionId, sourceNoteId, messages, onChunk });
+    }
     if (retryOfRequestId) requestId = discoveryRetryRequestId(retryOfRequestId);
     if (sessionId && requestId) {
       const replay = await noteDiscoveryConversationService.replayExisting(userId, sessionId, requestId, retryOfRequestId ? messages : undefined);
@@ -67,7 +75,8 @@ class ChatTurnCommitService {
       }
       return { fullReply: result.fullReply, session: chatService.formatSession(result.session as any) };
     }
-    const stream = await chatService.streamChat(messages, userId, prepared.sourceSnapshot);
+    const stream = await chatService.streamChat(messages, userId, prepared.sourceSnapshot,
+      prepared.sourceMode === 'proactive_question' ? prepared.sourceSnapshots : undefined);
     let fullReply = '';
     let aborted = false;
 
@@ -100,8 +109,25 @@ class ChatTurnCommitService {
     }
 
     const finalMessages: IMessage[] = [...messages, { role: 'assistant', content: fullReply,
+      ...(prepared.sourceMode === 'proactive_question' && prepared.sourceSnapshots?.length ? { sourceSnapshots: prepared.sourceSnapshots } : {}),
       ...(prepared.sourceSnapshot ? { sourceSnapshot: prepared.sourceSnapshot } : {}),
     }];
+    if (prepared.sourceMode === 'proactive_question' && sessionId) {
+      const baseVersion = prepared.baseVersion ?? 0;
+      const saved = await Chat.findOneAndUpdate({
+        _id: sessionId,
+        userId,
+        sourceMode: 'proactive_question',
+        ...(baseVersion ? { __v: baseVersion } : { $or: [{ __v: 0 }, { __v: { $exists: false } }] }),
+      }, {
+        $push: { messages: { $each: finalMessages.slice(-2) } },
+        $inc: { __v: 1 },
+      }, { new: true, runValidators: true });
+      if (!saved) throw ErrorHandler.createValidationError('对话已更新，请重新打开后再发送。');
+      trackProductEventBestEffort({ name: 'chat_turn_committed', userId, source: 'server', properties: {} });
+      return { fullReply, session: chatService.formatSession(saved as unknown as SessionSnapshot) };
+    }
+
     const userText = this.getLastUserMessage(messages);
 
     const enrichment = Promise.all([

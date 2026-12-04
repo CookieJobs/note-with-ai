@@ -49,6 +49,7 @@ function requestedUrl(call: unknown[]): URL {
   return new URL(String(call[0]), 'http://localhost');
 }
 
+const proactiveEndpoint = '/api/admin/users/user-1/proactive-question-access';
 const discoveryEndpoint = '/api/admin/users/user-1/note-discovery-access';
 const unopened: NoteDiscoveryAccess = { granted: false, environment: { enabled: false, configured: false, runnable: false } };
 
@@ -56,6 +57,7 @@ function mockDetail(role: AdminRole, rows: AdminUser[] = [user]) {
   let detailRequest = 0;
   return vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
     if (url === '/api/admin/auth/me') return Promise.resolve(admin(role));
+    if (url.endsWith('/proactive-question-access')) return Promise.resolve({ granted: false });
     if (url === discoveryEndpoint) return Promise.resolve(unopened);
     if (url === '/api/admin/users/user-1') {
       const value = rows[Math.min(detailRequest, rows.length - 1)];
@@ -168,6 +170,21 @@ describe('UserDetailPage', () => {
     else expect(screen.queryByRole('button', { name: '禁用用户' })).not.toBeInTheDocument();
   });
 
+  it('grants and revokes proactive question access from the user detail', async () => {
+    mockDetail('operator');
+    const post = vi.spyOn(api, 'adminPost').mockResolvedValueOnce({ granted: true }).mockResolvedValueOnce({ granted: false });
+    render(<UserDetailPage />);
+    const panel = within(await screen.findByRole('region', { name: '主动提问 Agent' }));
+    for (const [label, granted] of [['开放主动提问试用', true], ['撤销主动提问试用', false]] as const) {
+      fireEvent.click(await panel.findByRole('button', { name: label }));
+      const dialog = within(panel.getByRole('dialog'));
+      fireEvent.change(dialog.getByLabelText('原因'), { target: { value: '调整主动提问试用权限' } });
+      fireEvent.click(dialog.getByRole('button', { name: '确认' }));
+      expect(await panel.findByText(granted ? '已开放试用' : '未开放试用')).toBeVisible();
+      expect(post).toHaveBeenLastCalledWith(proactiveEndpoint, { granted, reason: '调整主动提问试用权限' });
+    }
+  });
+
   it('opens and revokes trial with a reason and renders the server-confirmed state', async () => {
     mockDetail('operator');
     const post = vi.spyOn(api, 'adminPost')
@@ -231,6 +248,7 @@ describe('UserDetailPage', () => {
         oldSignal = options?.signal;
         return new Promise<NoteDiscoveryAccess>(resolve => { completeOld = resolve; });
       }
+      if (url.endsWith('/proactive-question-access')) return Promise.resolve({ granted: false });
       if (url.endsWith('/note-discovery-access')) return Promise.resolve(unopened);
       if (url.endsWith('/user-2')) return Promise.resolve({ ...user, id: 'user-2', username: 'bob' });
       return Promise.resolve(user);
@@ -293,8 +311,10 @@ describe('UserDetailPage', () => {
   it('recovers from an initial detail error through an explicit retry', async () => {
     let detailCalls = 0;
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveEndpoint) return Promise.resolve({ granted: false });
       if (url === '/api/admin/auth/me') return Promise.resolve(admin('owner'));
-      if (url === discoveryEndpoint) return Promise.resolve(unopened);
+      if (url.endsWith('/proactive-question-access')) return Promise.resolve({ granted: false });
+    if (url === discoveryEndpoint) return Promise.resolve(unopened);
       detailCalls += 1;
       return detailCalls === 1 ? Promise.reject(new Error('详情不可用')) : Promise.resolve(user);
     });

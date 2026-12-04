@@ -4,6 +4,7 @@ import type { ProviderUsage } from './aiUsageService';
 import { discoveryCostMicros } from './noteDiscoveryBudgetService';
 import { getNoteDiscoveryRuntime } from './noteDiscoveryEnvironment';
 import type { NoteDiscoveryTool } from './noteDiscoveryTools';
+import type { ProactiveProviderCall } from '../types/noteDiscovery';
 
 const endpoint = 'https://api.deepseek.com/chat/completions';
 // These models support the documented non-streaming JSON-object protocol with thinking disabled.
@@ -38,9 +39,10 @@ interface ProviderBody {
 }
 
 type KnownUsage = { [Key in keyof ProviderUsage]: number };
+type TransportDiagnostic = { phase: NonNullable<ProactiveProviderCall['phase']>; code: string };
 type ProviderResult =
-  | { delivery: 'not_sent' | 'delivery_unknown' }
-  | ({ delivery: 'response_received'; usage: KnownUsage | null } & (
+  | { delivery: 'not_sent' | 'delivery_unknown'; diagnostic?: TransportDiagnostic }
+  | ({ delivery: 'response_received'; usage: KnownUsage | null; httpStatus?: number } & (
     | { response: 'ok'; content: string }
     | { response: 'tools'; message: FunctionCallMessage; arguments: Record<string, unknown>[] }
     | { response: 'retryable_error' | 'error' | 'length' }
@@ -73,6 +75,30 @@ function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+const networkPhases: ReadonlyMap<string, TransportDiagnostic['phase']> = new Map([
+  ['ENOTFOUND', 'dns'], ['EAI_AGAIN', 'dns'],
+  ['ECONNREFUSED', 'connect'], ['ENETUNREACH', 'connect'], ['EHOSTUNREACH', 'connect'],
+  ['EADDRNOTAVAIL', 'connect'], ['UND_ERR_CONNECT_TIMEOUT', 'connect'],
+  ['CERT_HAS_EXPIRED', 'tls'], ['DEPTH_ZERO_SELF_SIGNED_CERT', 'tls'], ['SELF_SIGNED_CERT_IN_CHAIN', 'tls'],
+  ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'tls'], ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'tls'],
+  ['ERR_TLS_CERT_ALTNAME_INVALID', 'tls'], ['ERR_SSL_WRONG_VERSION_NUMBER', 'tls'],
+  ['ETIMEDOUT', 'timeout'], ['ECONNABORTED', 'timeout'],
+  ['ECONNRESET', 'transport'], ['EPIPE', 'transport'], ['ERR_NETWORK', 'transport'],
+  ['ERR_BAD_RESPONSE', 'transport'], ['ERR_INVALID_URL', 'dispatch'], ['ERR_BAD_OPTION', 'dispatch'],
+]);
+
+function transportDiagnostic(error: unknown, signal: AbortSignal): TransportDiagnostic {
+  if (signal.aborted) return object(signal.reason)?.name === 'TimeoutError'
+    ? { phase: 'timeout', code: 'REQUEST_DEADLINE_EXCEEDED' }
+    : { phase: 'cancelled', code: 'REQUEST_ABORTED' };
+  for (const code of [object(error)?.code, object(object(error)?.cause)?.code]) {
+    if (typeof code !== 'string') continue;
+    const phase = networkPhases.get(code);
+    if (phase) return { phase, code };
+  }
+  return { phase: 'transport', code: 'UNCLASSIFIED_TRANSPORT_ERROR' };
 }
 
 function tokenCount(value: unknown): value is number {
@@ -155,20 +181,20 @@ export function createDiscoveryProvider(prices: Prices, transport = transportOnc
       return {
         maxInputTokens,
         async send(signal: AbortSignal): Promise<ProviderResult> {
-          if (signal.aborted) return { delivery: 'not_sent' };
+          if (signal.aborted) return { delivery: 'not_sent', diagnostic: transportDiagnostic(undefined, signal) };
           let received: Awaited<ReturnType<DiscoveryProviderTransport>>;
           try {
             received = await transport({ url: endpoint, headers: { Authorization: `Bearer ${key}` }, body, signal });
-          } catch {
+          } catch (error) {
             // No transport exception certifies that the remote server did not receive the request.
-            return { delivery: 'delivery_unknown' };
+            return { delivery: 'delivery_unknown', diagnostic: transportDiagnostic(error, signal) };
           }
           const envelope = object(received.data);
           const usage = parseUsage(envelope?.usage);
           const { status } = received;
           if (status !== 200) {
             const response = [429, 500, 502, 503, 504].includes(status) ? 'retryable_error' : 'error';
-            return { delivery: 'response_received', usage, response };
+            return { delivery: 'response_received', usage, response, httpStatus: status };
           }
           const choices = envelope?.choices;
           const choice = Array.isArray(choices) && choices.length === 1 ? object(choices[0]) : undefined;

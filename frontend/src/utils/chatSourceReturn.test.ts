@@ -25,6 +25,14 @@ describe('source conversation return context', () => {
     expect(takeChatSourceReturn('alice')).toBeNull();
   });
 
+  it('only consumes a question snapshot when returning to that question', () => {
+    rememberChatSourceReturn({ kind: 'question', userId: 'alice', questionId: 'q1', noteId: 'n1', answering: false, draft: '草稿', scrollTop: 0 });
+    expect(takeChatSourceReturn('alice')).toBeNull();
+    expect(takeChatSourceReturn('alice', 'q2')).toBeNull();
+    expect(takeChatSourceReturn('alice', 'q1')).toMatchObject({ questionId: 'q1', noteId: 'n1', draft: '草稿' });
+    expect(readChatSourceReturn('alice')).toBeNull();
+  });
+
   it('can read the original conversation title across note visits without consuming restoration', () => {
     rememberChatSourceReturn({ userId: 'alice', sessionId: 'alice-chat', sessionTitle: '留一点空白', draft: '接着聊', scrollTop: 320 });
     expect(readChatSourceReturn('bob')).toBeNull();

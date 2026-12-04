@@ -39,6 +39,7 @@ const UserSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    proactiveQuestionAccess: { type: Boolean, select: false },
     noteDiscoveryAccess: { type: Boolean, select: false },
     lastActiveAt: {
       type: Date,
@@ -74,12 +75,14 @@ UserSchema.methods.comparePassword = async function(candidatePassword: string): 
 UserSchema.methods.toJSON = function() {
   const userObject = this.toObject();
   delete userObject.password;
+  delete userObject.proactiveQuestionAccess;
   delete userObject.noteDiscoveryAccess;
   return userObject;
 };
 
 UserSchema.index({ createdAt: 1 });
 UserSchema.index({ lastActiveAt: 1 });
+UserSchema.index({ proactiveQuestionAccess: 1, _id: 1 }, { partialFilterExpression: { proactiveQuestionAccess: true } });
 UserSchema.index({ noteDiscoveryAccess: 1, _id: 1 }, { partialFilterExpression: { noteDiscoveryAccess: true } });
 
 const User = mongoose.models.User || mongoose.model('User', UserSchema);

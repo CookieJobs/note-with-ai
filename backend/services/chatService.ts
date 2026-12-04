@@ -1,3 +1,5 @@
+import { ProactiveQuestionState } from '../models/ProactiveQuestionState';
+import { DiscoverySourceError, readDiscoverySource } from './noteDiscoveryEvidenceService';
 import Chat from '../models/Chat';
 import { Note } from '../models/Note';
 import { IChat, IMessage, IRelatedNote } from '../types';
@@ -20,7 +22,7 @@ type PreparedChatTurn = {
   sourceNoteId?: string;
   sourceSnapshot?: ChatSourceSnapshot;
   sourceSnapshots?: ChatSourceSnapshot[];
-  sourceMode?: 'multi_note_discovery';
+  sourceMode?: 'multi_note_discovery' | 'proactive_question';
   baseVersion?: number;
 };
 
@@ -111,7 +113,7 @@ function normalizeSessionRecord(session: ChatSessionSource): ChatSessionRecord {
 }
 
 class ChatService {
-  private async getOwnedSession(userId: string, sessionId: string): Promise<IChat> {
+  private async getOwnedSession(userId: string, sessionId: string): Promise<IChat & { __v?: number }> {
     if (!mongoose.Types.ObjectId.isValid(sessionId)) throw ErrorHandler.createValidationError('会话 ID 无效');
     const session = await Chat.findOne({ _id: sessionId, userId }).lean();
     if (!session) throw ErrorHandler.createNotFoundError('会话不存在或无权限');
@@ -129,6 +131,21 @@ class ChatService {
       if (!ids?.length || ids.length > MAX_DISCOVERY_EVIDENCE_ITEMS) throw ErrorHandler.createValidationError('会话来源不可用，请重新选择笔记');
       const sourceSnapshots = await Promise.all(ids.map(id => loadChatNoteSource(userId, id)));
       return { sourceMode: 'multi_note_discovery', sourceSnapshots, baseVersion: (session as any).__v || 0,
+        messages: [...cleanMessages(session.messages, true), { role: 'user', content: last.content.trim() }] };
+    }
+    if (session?.sourceMode === 'proactive_question') {
+      const last = messages[messages.length - 1];
+      if (sourceNoteId || last?.role !== 'user' || !last.content.trim()) {
+        throw ErrorHandler.createValidationError('请发送消息以继续对话');
+      }
+      const sourceSnapshots = (await Promise.all((session.selectedSourceIds ?? []).map(async id => {
+        try { return await readDiscoverySource(userId, String(id)); }
+        catch (error) {
+          if (!(error instanceof DiscoverySourceError) || error.code === 'read_failed') throw error;
+          return null;
+        }
+      }))).filter((source): source is ChatSourceSnapshot => source !== null);
+      return { sourceMode: 'proactive_question', sourceSnapshots, baseVersion: session.__v ?? 0,
         messages: [...cleanMessages(session.messages, true), { role: 'user', content: last.content.trim() }] };
     }
     const storedSourceId = session?.sourceNoteId ? String(session.sourceNoteId) : undefined;
@@ -171,7 +188,7 @@ class ChatService {
         if (options.sourceNoteId && options.sourceNoteId !== boundId) {
           throw ErrorHandler.createValidationError('会话绑定的笔记不能更换');
         }
-        if (boundId || existing.sourceMode === 'multi_note_discovery') {
+        if (boundId || existing.sourceMode === 'multi_note_discovery' || existing.sourceMode === 'proactive_question') {
           if (JSON.stringify(cleanMessages(existing.messages)) !== JSON.stringify(cleanedMessages)) {
             throw ErrorHandler.createValidationError('笔记对话请通过聊天继续，不能直接修改已有回答');
           }
@@ -247,12 +264,20 @@ class ChatService {
     if (!result) {
       throw ErrorHandler.createNotFoundError('会话不存在或无权限删除');
     }
+    if (result.sourceMode === 'proactive_question') {
+      await ProactiveQuestionState.updateOne({ owner: userId, 'question.answerEvidence.sessionId': sessionId }, {
+        $unset: { question: 1 },
+      });
+      await ProactiveQuestionState.updateOne({ owner: userId }, {
+        $inc: { changedVersion: 1 }, $set: { dueAt: new Date(Date.now() + 120_000) },
+      });
+    }
   }
 
   /**
    * Stream chat response from DeepSeek
    */
-  async streamChat(messages: IMessage[], userId?: string, sourceSnapshot?: ChatSourceSnapshot): Promise<AsyncIterable<string>> {
+  async streamChat(messages: IMessage[], userId?: string, sourceSnapshot?: ChatSourceSnapshot, questionSources?: ChatSourceSnapshot[], priorAnswers?: string[]): Promise<AsyncIterable<string>> {
     // Sanitize messages
     const cleanedMessages = messages
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim().length > 0)
@@ -262,7 +287,7 @@ class ChatService {
        throw ErrorHandler.createValidationError('有效消息为空');
     }
 
-    return chatWithDeepSeekStream(buildChatModelMessages(cleanedMessages, sourceSnapshot), AiUsageService.newContext('chat', userId));
+    return chatWithDeepSeekStream(buildChatModelMessages(cleanedMessages, sourceSnapshot, questionSources, priorAnswers), AiUsageService.newContext('chat', userId));
   }
 
   /**

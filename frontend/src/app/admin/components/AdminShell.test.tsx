@@ -70,10 +70,10 @@ describe('AdminShell', () => {
   });
 
   it.each([
-    ['owner', ['概览', '用户', 'AI 使用', '反馈', '系统', '审计']],
-    ['operator', ['概览', '用户', 'AI 使用', '反馈', '系统', '审计']],
-    ['support', ['概览', '用户', 'AI 使用', '反馈', '系统']],
-    ['viewer', ['概览', '用户', 'AI 使用', '反馈', '系统']],
+    ['owner', ['概览', '用户', 'AI', '反馈', '系统', '审计']],
+    ['operator', ['概览', '用户', 'AI', '反馈', '系统', '审计']],
+    ['support', ['概览', '用户', 'AI', '反馈', '系统']],
+    ['viewer', ['概览', '用户', 'AI', '反馈', '系统']],
   ] as const)('renders the exact navigation allowed for %s', async (role, labels) => {
     vi.spyOn(api, 'adminFetch').mockResolvedValue({ admin: identity(role) });
     render(<AdminShell><div>内容</div></AdminShell>);
@@ -82,7 +82,7 @@ describe('AdminShell', () => {
     const routeByLabel: Record<string, string> = {
       概览: '/admin',
       用户: '/admin/users',
-      'AI 使用': '/admin/ai',
+      'AI': '/admin/ai/agents',
       反馈: '/admin/feedback',
       系统: '/admin/system',
       审计: '/admin/audit',
@@ -118,6 +118,20 @@ describe('AdminShell', () => {
 
     expect(screen.getByText('登录表单')).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the authenticated shell mounted while switching AI subpages', async () => {
+    navigation.pathname = '/admin/ai/agents';
+    const fetch = vi.spyOn(api, 'adminFetch').mockResolvedValue({ admin: identity('owner') });
+    const view = render(<AdminShell><div>Agent 页面</div></AdminShell>);
+    const navigationElement = await screen.findByRole('navigation', { name: '运营后台导航' });
+
+    navigation.pathname = '/admin/ai';
+    view.rerender(<AdminShell><div>用量页面</div></AdminShell>);
+    expect(screen.getByRole('navigation', { name: '运营后台导航' })).toBe(navigationElement);
+    expect(screen.getByRole('link', { name: 'AI' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('用量页面')).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the users section selected on a user detail page', async () => {

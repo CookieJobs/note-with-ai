@@ -97,6 +97,10 @@ const envSchema = z.object({
   OPENROUTER_EMBEDDING_CNY_PER_MILLION: z.coerce.number().nonnegative().optional(),
   DASHSCOPE_EMBEDDING_CNY_PER_MILLION: z.coerce.number().nonnegative().optional(),
 
+  PROACTIVE_QUESTION_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  PROACTIVE_QUESTION_ACCOUNT_IDS: z.string().default('').transform(value =>
+    [...new Set(value.split(',').map(id => id.trim().toLowerCase()).filter(Boolean))],
+  ).pipe(z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(100)),
   NOTE_DISCOVERY_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   NOTE_DISCOVERY_LOCAL_USER_ID: z.string().trim().regex(/^[a-f0-9]{24}$/i).transform((value) => value.toLowerCase()).optional(),
   NOTE_DISCOVERY_MODEL: z.string().trim().min(1).max(200).default('deepseek-flash'),

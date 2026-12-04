@@ -1,3 +1,7 @@
+vi.mock('../../services/proactiveQuestions', () => ({
+  proactiveQuestionEndpoint: '/api/chat/proactive-question',
+  readProactiveQuestionPreferences: async () => ({ ok: false }),
+}));
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';

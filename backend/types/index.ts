@@ -57,7 +57,7 @@ export interface IChat extends Document {
   userId: Types.ObjectId;
   title: string;
   messages: IMessage[];
-  sourceMode?: 'single_note' | 'multi_note_discovery';
+  sourceMode?: 'single_note' | 'multi_note_discovery' | 'proactive_question';
   discoveryId?: Types.ObjectId;
   selectedSourceIds?: Types.ObjectId[];
   sourceNoteId?: Types.ObjectId | string;

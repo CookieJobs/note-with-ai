@@ -50,6 +50,24 @@ describe('notes workspace', () => {
     expect(mocks.push).toHaveBeenCalledWith('/chat?session=chat%2F1', { scroll: false });
   });
 
+  it('returns to the question only on the linked note, without passing that origin to related notes', async () => {
+    rememberChatSourceReturn({ kind: 'question', userId: 'u1', questionId: 'q1', noteId: 'n1', answering: true, draft: '继续回答', scrollTop: 0 });
+    mocks.params = new URLSearchParams('highlight=n1&fromQuestion=q1');
+    const view = renderPage();
+    const bar = await screen.findByRole('navigation', { name: '返回原对话' });
+    fireEvent.click(within(bar).getByRole('button', { name: '返回当前提问' }));
+    expect(mocks.push).toHaveBeenCalledWith('/chat?question=q1', { scroll: false });
+    fireEvent.click(screen.getByRole('button', { name: '相关笔记' }));
+    fireEvent.click(await screen.findByRole('button', { name: '另一篇相关笔记' }));
+    expect(mocks.push).toHaveBeenLastCalledWith('/notes?highlight=n2', { scroll: false });
+    mocks.params = new URLSearchParams('highlight=n2&fromQuestion=q1');
+    view.rerender(<WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>);
+    expect(screen.queryByRole('button', { name: '返回当前提问' })).not.toBeInTheDocument();
+    mocks.params = new URLSearchParams('highlight=n1');
+    view.rerender(<WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>);
+    expect(screen.queryByRole('button', { name: '返回当前提问' })).not.toBeInTheDocument();
+  });
+
   it('preserves the original return target through related notes and a page reload', async () => {
     visitFromChat();
     const view = renderPage();

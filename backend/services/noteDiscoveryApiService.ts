@@ -1,3 +1,4 @@
+import { ProactiveQuestionState } from '../models/ProactiveQuestionState';
 import { isNoteDiscoveryRunnable } from './noteDiscoveryEnvironment';
 import { fenceDiscoveryNoteTarget } from './discoveryNoteDeletionFence';
 import { NoteDiscoveryCleanup, isDiscoveryUserCleaningUp } from '../models/NoteDiscoveryCleanup';
@@ -5,7 +6,7 @@ import { noteDiscoveryBudgetService } from './noteDiscoveryBudgetService';
 import mongoose, { Types } from 'mongoose';
 import { isNoteDiscoveryAccessGranted } from './noteDiscoveryAccess';
 import NoteDiscovery from '../models/NoteDiscovery';
-import NoteDiscoveryRun from '../models/NoteDiscoveryRun';
+import NoteDiscoveryRun, { ProactiveQuestionRun } from '../models/NoteDiscoveryRun';
 import NoteDiscoveryPreference from '../models/NoteDiscoveryPreference';
 import { NoteDiscoveryAction } from '../models/NoteDiscoveryAction';
 import { NoteDiscoveryChatTurn } from '../models/NoteDiscoveryChatTurn';
@@ -271,7 +272,9 @@ async function eraseDiscoveryUserData(userId: string): Promise<void> {
     // Delete only the captured set. An action inserted after the scan must survive
     // for its own post-write compensation or the next marker replay to capture its target.
     NoteDiscoveryAction.deleteMany({ userId, _id: { $in: actions.map(a => a._id) } }), NoteDiscoveryExposure.deleteMany({ userId }),
-    Chat.deleteMany({ userId, sourceMode: 'multi_note_discovery' })]);
+    ProactiveQuestionState.deleteOne({ owner: userId }),
+    ProactiveQuestionRun.updateMany({ userId }, { $set: { executionCancelled: true, cleanupRequested: true } }),
+    Chat.deleteMany({ userId, sourceMode: { $in: ['multi_note_discovery', 'proactive_question'] } })]);
 }
 
 export async function recoverDiscoveryUserCleanup(userId?: string): Promise<number> {
@@ -283,6 +286,8 @@ export async function recoverDiscoveryUserCleanup(userId?: string): Promise<numb
     await eraseDiscoveryUserData(String(owner));
     const runs = await NoteDiscoveryRun.find({ userId: owner, cleanupRequested: true }).select('_id').limit(100).lean();
     const turns = await NoteDiscoveryChatTurn.find({ userId: owner, cleanupRequested: true }).select('_id').limit(100).lean();
+    const proactive = await ProactiveQuestionRun.find({ userId: owner, cleanupRequested: true }).select('_id').limit(100).lean();
+    for (const run of proactive) await noteDiscoveryBudgetService.recoverCleanupOperation('proactive_question', String(run._id));
     for (const run of runs) await noteDiscoveryBudgetService.recoverCleanupOperation('discovery', String(run._id));
     for (const turn of turns) await noteDiscoveryBudgetService.recoverCleanupOperation('conversation', String(turn._id));
   }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../lib/adminApi';
@@ -13,14 +13,19 @@ const healthy: SystemHealth = {
   aiSuccessRate24h: 0.98,
 };
 
+const inspirationQueue = { items: [], counts: {}, hasNext: false };
+
+function mockSystem(health: () => Promise<SystemHealth>) {
+  return vi.spyOn(api, 'adminFetch').mockImplementation(async url =>
+    url.startsWith('/api/admin/ai/agents/queue') ? inspirationQueue : health());
+}
+
 describe('SystemPage', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('reports database and AI separately using only safe response fields', async () => {
     let resolveHealth!: (value: SystemHealth) => void;
-    vi.spyOn(api, 'adminFetch').mockImplementation(
-      () => new Promise((resolve) => { resolveHealth = resolve as typeof resolveHealth; }),
-    );
+    mockSystem(() => new Promise(resolve => { resolveHealth = resolve; }));
     render(<SystemPage />);
     expect(screen.getByText('加载系统状态中…')).toBeInTheDocument();
 
@@ -33,12 +38,18 @@ describe('SystemPage', () => {
     expect(screen.queryByText('must-never-render')).not.toBeInTheDocument();
   });
 
+  it('shows persisted inspiration tasks independently of system health', async () => {
+    vi.spyOn(api, 'adminFetch').mockImplementation(async url => url.startsWith('/api/admin/ai/agents/queue')
+      ? { counts: { expired: 1 }, items: [{ id: 'job', owner: 'user-fixture', status: 'expired', phase: 'claimed' }], hasNext: false }
+      : healthy);
+    render(<SystemPage />);
+    const queue = within(screen.getByRole('region', { name: '定期灵感队列' }));
+    expect(await queue.findByRole('table', { name: '队列明细' })).toHaveTextContent('user-fixture');
+    expect(queue.getByRole('table')).toHaveTextContent('租约到期');
+  });
+
   it('keeps a pending database connection distinct from missing AI data', async () => {
-    vi.spyOn(api, 'adminFetch').mockResolvedValue({
-      ...healthy,
-      mongo: { readyState: 'connecting' },
-      aiSuccessRate24h: null,
-    });
+    mockSystem(async () => ({ ...healthy, mongo: { readyState: 'connecting' }, aiSuccessRate24h: null }));
     render(<SystemPage />);
 
     expect(await screen.findByText('数据库连接中')).toHaveAttribute('role', 'status');
@@ -46,9 +57,11 @@ describe('SystemPage', () => {
   });
 
   it('shows an error and recovers through an explicit retry', async () => {
-    vi.spyOn(api, 'adminFetch')
-      .mockRejectedValueOnce(new Error('健康接口不可用'))
-      .mockResolvedValueOnce(healthy);
+    let first = true;
+    mockSystem(async () => {
+      if (first) { first = false; throw new Error('健康接口不可用'); }
+      return healthy;
+    });
     render(<SystemPage />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('健康接口不可用');

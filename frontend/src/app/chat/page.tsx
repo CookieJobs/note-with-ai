@@ -1,6 +1,6 @@
 /*
-Input: 用户身份、聊天历史、单篇及发现会话绑定、来源往返上下文及流式回复
-Output: 接续笔记发现会话、聊天旁来源预览、草稿恢复与聊天历史删除
+Input: 用户身份、聊天历史、已准备的问题、笔记来源与流式回复
+Output: 新会话主动提问、首答绑定、来源预览、草稿恢复与聊天历史删除
 Pos: frontend/src/app/chat 页面入口
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -28,18 +28,28 @@ import { usePanelDismiss } from '../../hooks/usePanelDismiss';
 import { rememberChatSourceReturn, takeChatSourceReturn, type ChatSourceReturn } from '../../utils/chatSourceReturn';
 import { useWorkspace } from '../../components/workspace/WorkspaceContext';
 import type { CareIntro } from '../../types';
+import { readCurrentProactiveQuestion, recordProactiveQuestionVisit } from '../../services/proactiveQuestions';
+import ProactiveQuestionCard, { type ProactiveQuestion } from '../../components/ProactiveQuestionCard';
 
 function ChatPageContent() {
   const workspace = useWorkspace();
   const registerChatNavigation = workspace?.registerChatNavigation;
   const searchParams = useSearchParams();
   const explicitSessionId = searchParams.get('session')?.trim() || '';
+  const returnQuestionId = searchParams.get('question') || '';
   const explicitSessionHandled = useRef<string | null>(null);
   const [entryError, setEntryError] = useState('');
   const [careError, setCareError] = useState('');
   const router = useRouter();
   const [input, setInput] = useState('');
   const inputRef = useRef(input);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const draftRevision = useRef(0);
+  const [prepared, setPrepared] = useState<{ owner: string; question: ProactiveQuestion; visitId: string; readMs: number } | null>(null);
+  const displayedVisit = useRef<string | null>(null);
+  const [questionView, setQuestionView] = useState(0);
+  const [answeringId, setAnsweringId] = useState<string | null>(null);
+  const [answeredSession, setAnsweredSession] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ owner: string; ids: string[]; total: number } | null>(null);
   const [legacyCareOwner, setLegacyCareOwner] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -62,7 +72,10 @@ function ChatPageContent() {
   const relatedFabRef = useRef<HTMLButtonElement>(null);
   const sourceReturnLoadedFor = useRef<string | null>(null);
   const sourceReturnApplied = useRef<ChatSourceReturn | null>(null);
+  const questionPositionRestored = useRef<ChatSourceReturn | null>(null);
   const [sourceReturn, setSourceReturn] = useState<ChatSourceReturn | null>(null);
+  const questionReturn = returnQuestionId && !explicitSessionId && sourceReturn?.userId === user?.id
+    && sourceReturn?.kind === 'question' && sourceReturn.questionId === returnQuestionId ? sourceReturn : null;
   const selectedSessionIdRef = useRef<string | null>(null);
 
   // 使用自定义Hooks
@@ -156,24 +169,34 @@ function ChatPageContent() {
   }, [currentSessionId]);
 
   const updateInput = (value: string) => {
+    if (value !== inputRef.current) draftRevision.current++;
     inputRef.current = value;
     setInput(value);
   };
 
   useEffect(() => {
-    if (!user?.id || sourceReturnLoadedFor.current === user.id) return;
-    sourceReturnLoadedFor.current = user.id;
-    setSourceReturn(takeChatSourceReturn(user.id));
-  }, [user?.id]);
+    if (!user?.id) return;
+    const target = user.id + ':' + returnQuestionId;
+    if (sourceReturnLoadedFor.current === target) return;
+    sourceReturnLoadedFor.current = target;
+    setSourceReturn(takeChatSourceReturn(user.id, returnQuestionId || undefined));
+  }, [user?.id, returnQuestionId]);
 
   useEffect(() => {
-    if (!sourceReturn || (explicitSessionId && explicitSessionId !== sourceReturn.sessionId) || sourceReturn.userId !== user?.id || sourceReturnApplied.current === sourceReturn) return;
+    if (!sourceReturn || sourceReturn.userId !== user?.id || sourceReturnApplied.current === sourceReturn) return;
+    if (questionReturn) {
+      if (draftRevision.current !== 0) return;
+      sourceReturnApplied.current = questionReturn;
+      updateInput(questionReturn.draft);
+      return;
+    }
+    if (!sourceReturn.sessionId || (explicitSessionId && explicitSessionId !== sourceReturn.sessionId)) return;
     // History may arrive asynchronously; never substitute another conversation.
     if (!sessions.some((session) => session.id === sourceReturn.sessionId)) return;
     sourceReturnApplied.current = sourceReturn;
     setCurrentSessionId(sourceReturn.sessionId);
     updateInput(sourceReturn.draft);
-  }, [explicitSessionId, sourceReturn, sessions, user?.id, setCurrentSessionId]);
+  }, [explicitSessionId, questionReturn, sourceReturn, sessions, user?.id, setCurrentSessionId]);
 
   const rememberSourceReturn = () => {
     if (!user?.id || !currentSessionId) return;
@@ -184,7 +207,7 @@ function ChatPageContent() {
   const openSourceNote = (noteId: string) => {
     noteOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setIsRelatedNotesOpen(false);
-    if (user?.id && currentSessionId) setNotePreview({ userId: user.id, sessionId: currentSessionId, noteId });
+    if (user?.id) setNotePreview({ userId: user.id, sessionId: currentSessionId, noteId });
   };
 
   const openFullNote = () => {
@@ -198,20 +221,28 @@ function ChatPageContent() {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
       || !(event.target instanceof Element)) return;
     const anchor = event.target.closest('a');
-    if (!anchor || anchor.target === '_blank') return;
+    if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('data-open-full-note')) return;
     const target = new URL(anchor.href, window.location.href);
     const noteId = target.searchParams.get('highlight');
-    if (target.origin === window.location.origin && target.pathname === '/notes' && noteId) {
+    if (target.origin !== window.location.origin || target.pathname !== '/notes' || !noteId) return;
+    if (anchor.hasAttribute('data-proactive-source') && user?.id && prepared?.owner === user.id
+      && prepared.question.sourceNotes?.some(note => note.noteId === noteId)) {
       event.preventDefault();
-      openSourceNote(noteId);
+      const { id } = prepared.question;
+      rememberChatSourceReturn({ kind: 'question', userId: user.id, questionId: id, noteId, answering: answeringId === id,
+        draft: inputRef.current, scrollTop: anchor.closest(`.${styles.inputContainerCentered}`)?.scrollTop ?? 0 });
+      router.push(`/notes?highlight=${encodeURIComponent(noteId)}&fromQuestion=${encodeURIComponent(id)}`);
+      return;
     }
+    event.preventDefault();
+    openSourceNote(noteId);
   };
 
   const leaveExplicitSession = () => {
     // A deliberate selection supersedes the entry URL. Source return must reopen
     // the conversation the user actually left, rather than the old URL target.
     explicitSessionHandled.current = explicitSessionId;
-    if (explicitSessionId) router.replace('/chat', { scroll: false });
+    if (explicitSessionId || returnQuestionId) router.replace('/chat', { scroll: false });
   };
 
   const selectSession = (sessionId: string) => {
@@ -226,6 +257,7 @@ function ChatPageContent() {
   const nonEmptySessions = useMemo(() => sessions.filter(s => s.sourceNoteId || (s.messages && s.messages.length > 0)), [sessions]);
 
   const startNewSession = async () => {
+    setQuestionView(value => value + 1);
     setEntryError(''); setCareError('');
     leaveExplicitSession();
     setSourceReturn(null);
@@ -307,7 +339,19 @@ function ChatPageContent() {
           if (!preserveEditedDraft && inputRef.current === submittedInput) updateInput('');
         },
         retryOfRequestId,
+        prepared?.owner === user.id && prepared.question.id === answeringId ? answeringId : undefined,
+        (code, sessionId) => {
+          if (code === 'QUESTION_UNAVAILABLE' || code === 'QUESTION_ALREADY_ANSWERED') {
+            setPrepared(null);
+            setAnsweringId(null);
+            setAnsweredSession(sessionId ?? null);
+          }
+        },
       );
+      if (sent && answeringId) {
+        setPrepared(null);
+        setAnsweringId(null);
+      }
       if (!sent && !preserveEditedDraft && inputRef.current === '' && selectedSessionIdRef.current === session.id) {
         updateInput(submittedInput);
       }
@@ -344,18 +388,77 @@ function ChatPageContent() {
   }), [nonEmptySessions, currentSessionId, isClient, stableNavigation]);
   useEffect(() => registerChatNavigation?.(chatNavigation), [registerChatNavigation, chatNavigation]);
 
+  useEffect(() => {
+    const refresh = () => setQuestionView(value => value + 1);
+    window.addEventListener('proactive-question-preference-change', refresh);
+    return () => window.removeEventListener('proactive-question-preference-change', refresh);
+  }, []);
+
   const owner = user?.id;
   const canShowLegacyCare = !!owner && !messages.length && !sourceNoteId && !explicitSessionId
     && currentSession?.sourceMode !== 'multi_note_discovery';
   useEffect(() => {
     if (!owner || !canShowLegacyCare) return;
     const controller = new AbortController();
-    // Availability check only. The Notes homepage owns discovery admission.
-    void noteDiscoveries.availability(controller.signal).then(data => {
-      if (!controller.signal.aborted) setLegacyCareOwner(data.available === false ? owner : null);
-    }).catch(() => {});
-    return () => { controller.abort(); setLegacyCareOwner(null); };
-  }, [owner, canShowLegacyCare]);
+    const revision = draftRevision.current;
+    const start = performance.now();
+    void (async () => {
+      const response = await readCurrentProactiveQuestion(controller.signal);
+      if (!response.ok) return;
+      const { data } = await response.json();
+      if (controller.signal.aborted) return;
+      if (data?.experience === 'proactive') {
+        const readMs = performance.now() - start;
+        const visitId = crypto.randomUUID();
+        const returningToSameQuestion = questionReturn && data.question?.id === questionReturn.questionId;
+        if (data.question && draftRevision.current === revision && (questionReturn ? returningToSameQuestion : !inputRef.current)) {
+          setPrepared({ owner, question: data.question, visitId, readMs });
+          if (returningToSameQuestion && questionReturn.answering && sourceReturnApplied.current === questionReturn) {
+            setAnsweringId(questionReturn.questionId);
+          }
+        } else {
+          void recordProactiveQuestionVisit(visitId, false, readMs).catch(() => {});
+        }
+        return;
+      }
+      if (data?.experience === 'legacy') {
+        const availability = await noteDiscoveries.availability(controller.signal);
+        if (!controller.signal.aborted) setLegacyCareOwner(availability.available === false ? owner : null);
+      }
+    })().catch(() => {});
+    return () => {
+      controller.abort();
+      setLegacyCareOwner(null);
+      setPrepared(null);
+      setAnsweringId(null);
+      setAnsweredSession(null);
+    };
+  }, [owner, canShowLegacyCare, questionView, questionReturn]);
+
+  useEffect(() => {
+    if (!questionReturn || prepared?.question.id !== questionReturn.questionId || questionPositionRestored.current === questionReturn) return;
+    const sourceLink = Array.from(mainCenterRef.current?.querySelectorAll<HTMLAnchorElement>('[data-proactive-source]') ?? [])
+      .find(link => link.dataset.proactiveSource === questionReturn.noteId);
+    if (!sourceLink) return;
+    const centered = sourceLink.closest(`.${styles.inputContainerCentered}`);
+    if (centered) centered.scrollTop = questionReturn.scrollTop;
+    questionPositionRestored.current = questionReturn;
+  }, [prepared, questionReturn]);
+
+  useEffect(() => {
+    if (!canShowLegacyCare || streamBusy || !prepared || prepared.owner !== owner || displayedVisit.current === prepared.visitId) return;
+    displayedVisit.current = prepared.visitId;
+    void recordProactiveQuestionVisit(prepared.visitId, true, prepared.readMs).catch(() => {});
+  }, [canShowLegacyCare, streamBusy, owner, prepared]);
+
+  useEffect(() => {
+    if (!prepared) return;
+    const timeout = setTimeout(() => {
+      setPrepared(current => current === prepared ? null : current);
+      setAnsweringId(current => current === prepared.question.id ? null : current);
+    }, Math.max(0, Date.parse(prepared.question.expiresAt) - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [prepared]);
 
   // 如果是服务端渲染，或者正在验证用户身份，返回占位符但保留 TopNavigation 以防闪烁
   if (!isClient || !user) {
@@ -397,7 +500,19 @@ function ChatPageContent() {
   };
 
   const renderComposer = (suggestion?: ReactNode) => (
-    <ChatInputArea input={input} loading={loading || startingCare} error={error}
+    <ChatInputArea inputRef={composerRef} beforeComposer={
+      canShowLegacyCare && !streamBusy && prepared?.owner === owner && prepared
+        ? <ProactiveQuestionCard key={prepared.question.id} question={prepared.question}
+            answering={answeringId === prepared.question.id}
+            onAnswer={() => {
+              if (inputRef.current.trim()) { toast('发送或清空当前草稿后可回答'); return; }
+              setAnsweringId(prepared.question.id);
+              composerRef.current?.focus();
+            }}
+            onCancel={() => setAnsweringId(null)}
+            onDismiss={() => { setPrepared(null); setAnsweringId(null); }} />
+        : answeredSession ? <Link href={'/chat?session=' + encodeURIComponent(answeredSession)}>打开已有对话</Link> : undefined
+    } input={input} loading={loading || startingCare} error={error}
       onInputChange={handleInputChange} onSend={handleSendClick} centered={messages.length === 0}
       title={sourceNoteId && messages.length === 0 ? '围绕这篇笔记提问' : undefined}
       placeholder={isNoteOpening ? '接着聊聊你的想法，也可以问点别的…' : undefined}
@@ -446,7 +561,7 @@ function ChatPageContent() {
           {sessionsError && <div role="alert" className={styles.chatError}>{sessionsError} <button type="button" disabled={sessionsLoading} onClick={() => { void retrySessions(); }}>{sessionsLoading ? '正在重试…' : '重试加载对话'}</button></div>}
           {streamBusy && !loading && <p role="status" className={styles.streamNotice}>另一段对话正在回复，完成后可继续发送。你的草稿会保留。</p>}
           {retryableFailure?.sessionId === currentSessionId && <button type="button" disabled={streamBusy || startingCare} onClick={() => void handleSend(retryableFailure.requestId, retryableFailure.input)}>额度恢复后重新尝试这次提问</button>}
-          {renderComposer(canShowLegacyCare && legacyCareOwner === user.id
+          {renderComposer(canShowLegacyCare && !prepared && legacyCareOwner === user.id
             ? <CareAssistantPanel auto={true} onInsert={handleCareInsert} onSend={handleCareSend} cacheKey={`care_intro_cache_${user.id}`} />
             : undefined)}
         </div>

@@ -1,6 +1,6 @@
 /*
-Input: 聊天消息、显式单篇笔记绑定与服务端回答来源快照
-Output: 保存会话绑定和每条回答所用笔记版本的 Chat 模型
+Input: 聊天消息、笔记来源绑定与主动提问首答
+Output: 保存会话绑定、回答来源快照与首答重放标识的 Chat 模型
 Pos: 后端聊天数据模型
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -29,7 +29,12 @@ const ChatSchema = new mongoose.Schema(
     title: { type: String, required: true },
     messages: [MessageSchema],
     lastDiscoveryTurnId: mongoose.Schema.Types.ObjectId,
-    sourceMode: { type: String, enum: ['single_note', 'multi_note_discovery'], default: 'single_note', immutable: true },
+    sourceMode: { type: String, enum: ['single_note', 'multi_note_discovery', 'proactive_question'], default: 'single_note', immutable: true },
+    questionTopicKey: { type: String, select: false, immutable: true },
+    questionAngle: { type: String, select: false, immutable: true },
+    questionId: { type: String, immutable: true },
+    questionRequestId: { type: String, immutable: true, select: false },
+    questionAnswerHash: { type: String, immutable: true, select: false },
     discoveryId: { type: mongoose.Schema.Types.ObjectId, immutable: true },
     selectedSourceIds: { type: [mongoose.Schema.Types.ObjectId], default: undefined, immutable: true },
     sourceNoteId: { type: mongoose.Schema.Types.ObjectId, ref: 'Note' },
@@ -64,6 +69,11 @@ ChatSchema.index({ updatedAt: -1 });
 
 // 4. 标题文本索引 - 支持聊天标题搜索
 ChatSchema.index({ title: 'text' });
+
+ChatSchema.index({ sourceMode: 1, createdAt: -1, _id: -1 }, { partialFilterExpression: { sourceMode: 'proactive_question' } });
+ChatSchema.index({ userId: 1, questionId: 1 }, {
+  unique: true, partialFilterExpression: { sourceMode: 'proactive_question' },
+});
 
 // ✅ 正确导出 Chat 模型
 const Chat = mongoose.model('Chat', ChatSchema);

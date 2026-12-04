@@ -12,10 +12,13 @@ const operationLabels: Record<string, string> = {
 };
 
 const actionLabels: Record<string, string> = {
+  'ai.agent_content_reviewed': '抽查 Agent 生成内容',
   'admin.login': '管理员登录',
   'admin.logout': '管理员退出',
   'admin.permission_denied': '权限校验拒绝',
   'user.status_changed': '修改用户状态',
+  'ai.proactive_question_environment_changed': '修改主动提问生成开关',
+  'user.proactive_question_access_changed': '修改主动提问试用权限',
   'ai.note_discovery_billing_changed': '修改笔记发现计费与预算',
   'ai.note_discovery_environment_changed': '修改笔记发现环境总开关',
   'user.note_discovery_access_changed': '修改笔记发现试用权限',
@@ -52,7 +55,7 @@ export const retryStatusLabels = {
   stale: '笔记已更新，本次结果未保存',
 };
 
-export function formatDateTime(value: string | null): string {
+export function formatDateTime(value?: string | null): string {
   if (!value) return '暂无记录';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '时间不可用';

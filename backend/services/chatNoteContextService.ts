@@ -127,7 +127,7 @@ export async function loadChatNoteSource(userId: string, noteId: string): Promis
 }
 
 /** Keep static policy separate from untrusted note data and all user/assistant history. */
-export function buildChatModelMessages(messages: IMessage[], source?: ChatSourceSnapshot): ModelMessage[] {
+export function buildChatModelMessages(messages: IMessage[], source?: ChatSourceSnapshot, questionSources?: ChatSourceSnapshot[], priorAnswers?: string[]): ModelMessage[] {
   const history: ModelMessage[] = messages
     .filter((message) => message
       && (message.role === 'user' || message.role === 'assistant')
@@ -138,9 +138,13 @@ export function buildChatModelMessages(messages: IMessage[], source?: ChatSource
 
   const modelMessages: ModelMessage[] = [{
     role: 'system',
-    content: `${CHAT_SYSTEM_GUIDANCE}\n${source ? BOUND_SOURCE_GUIDANCE : UNBOUND_SOURCE_GUIDANCE}`,
+    content: `${CHAT_SYSTEM_GUIDANCE}\n${source || questionSources?.length ? BOUND_SOURCE_GUIDANCE : UNBOUND_SOURCE_GUIDANCE}`,
   }];
-  if (source) {
+  if (questionSources?.length) {
+    modelMessages.push(...history.slice(0, -1), {
+      role: 'user', content: JSON.stringify({ type: 'multi_note_data', sources: questionSources, priorAnswers }),
+    }, ...history.slice(-1));
+  } else if (source) {
     rejectUnreadableText(source.contentText, source.hasImages);
     const currentQuestionIndex = history.map((message) => message.role).lastIndexOf('user');
     const sourceIndex = currentQuestionIndex < 0 ? history.length : currentQuestionIndex;

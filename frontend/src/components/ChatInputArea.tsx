@@ -19,6 +19,8 @@ interface ChatInputAreaProps {
   onSend: () => void;
   centered?: boolean; // 当为空状态时，输入框垂直居中显示
   suggestionComponent?: React.ReactNode; // 输入区之后的可选笔记建议
+  beforeComposer?: React.ReactNode;
+  inputRef?: React.Ref<HTMLTextAreaElement>;
   placeholder?: string;
   title?: string;
 }
@@ -31,6 +33,8 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   onSend,
   centered = false,
   suggestionComponent,
+  beforeComposer,
+  inputRef,
   placeholder = '输入您的问题...',
   title = '今天，想从哪里聊起？',
 }) => {
@@ -64,8 +68,10 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
           <h1 className={styles.promptTitle}>{title}</h1>
         )}
 
+        {beforeComposer}
         <div className={styles.composer}>
           <textarea
+            ref={inputRef}
             className={styles.composerTextarea}
             aria-label="聊天消息"
             placeholder={loading ? "AI正在思考中..." : placeholder}

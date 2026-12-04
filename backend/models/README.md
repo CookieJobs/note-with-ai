@@ -7,3 +7,5 @@
 - `UserNoteTopicIndex`、`UserNoteTopicWorkerLease`、`UserNoteTopicBackfill` 及 Note 的 `topicIndex*` 字段是已退役话题功能的遗留结构。保留模型不代表仍开放标签写入、话题查询或自动索引；不要据此重新启用 worker。退役响应见 [profileController.ts](../controllers/profileController.ts)。
 
 - [User.ts](User.ts) 的 `noteDiscoveryAccess` 是管理员管理的可选账号权限，默认查询及公开用户 JSON 不投影该字段。显式关闭覆盖开发环境旧的单账号配置。
+
+- [ProactiveQuestionState.ts](ProactiveQuestionState.ts) 按账号唯一保存主动提问租约、扫描版本和当前问题。同文档条件更新保证 standalone MongoDB 上的发布原子性。独立的 `ProactiveQuestionRun` 集合保存每日任务及租约。主动提问会话由账号与题目唯一定位，服务端首答请求指纹用于判断能否重放。

@@ -10,6 +10,8 @@ import type {
   ListResponse,
 } from '../lib/contracts';
 import AiPage from './page';
+import NoteDiscoveryEnvironmentPanel from './NoteDiscoveryEnvironmentPanel';
+import ProactiveQuestionAdminPanel from '../components/ProactiveQuestionAdminPanel';
 
 const usage: AiUsage = {
   range: '30d',
@@ -54,12 +56,15 @@ const session = (role: AdminRole): { admin: AdminIdentity } => ({
   },
 });
 
+const proactiveStatus = '/api/admin/ai/proactive-question-status';
+const proactiveEnvironment = { enabled: false, billingReady: true, workerOnline: true, workerSeenAt: null };
 const discoveryStatus = '/api/admin/ai/note-discovery-status';
 const environment = { enabled: true, configured: true, runnable: true };
 
 function mockPage(role: AdminRole = 'owner') {
   return vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
-      if (url === discoveryStatus) return Promise.resolve(environment);
+    if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
+    if (url === discoveryStatus) return Promise.resolve(environment);
     if (url === '/api/admin/auth/me') return Promise.resolve(session(role));
     if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
     if (url.startsWith('/api/admin/ai/failures')) return Promise.resolve(failures());
@@ -70,6 +75,20 @@ function mockPage(role: AdminRole = 'owner') {
 describe('AiPage', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('shows worker status and saves the generation switch with a reason', async () => {
+    mockPage();
+    const post = vi.spyOn(api, 'adminPost').mockResolvedValue({ ...proactiveEnvironment, enabled: true });
+    render(<ProactiveQuestionAdminPanel canManage />);
+    const panel = within(await screen.findByRole('region', { name: '主动提问 Agent' }));
+    expect(await panel.findByText(/Worker：在线/)).toBeVisible();
+    fireEvent.click(panel.getByRole('button', { name: '开启主动提问生成' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox', { name: '原因' }), { target: { value: '为本地试用开启生成' } });
+    fireEvent.click(dialog.getByRole('button', { name: '确认' }));
+    expect(await panel.findByRole('button', { name: '关闭主动提问生成' })).toBeVisible();
+    expect(post).toHaveBeenCalledWith(proactiveStatus, { enabled: true, reason: '为本地试用开启生成' });
+  });
+
   it('shows the configuration key blocking the owner from enabling discovery', async () => {
     const fetch = mockPage('owner');
     const original = fetch.getMockImplementation()!;
@@ -77,7 +96,7 @@ describe('AiPage', () => {
       enabled: false, configured: false, runnable: false,
       configurationIssues: [{ key: 'NOTE_DISCOVERY_USER_DAILY_CNY', reason: 'missing' }],
     }) : original(url, options));
-    render(<AiPage />);
+    render(<NoteDiscoveryEnvironmentPanel canManage />);
 
     expect(await screen.findByRole('button', { name: '开启环境总开关' })).toBeDisabled();
     const details = screen.getByText('查看配置缺项（1 项）');
@@ -92,13 +111,14 @@ describe('AiPage', () => {
     const billingUrl = '/api/admin/ai/note-discovery-billing';
     const values = { inputPrice: '2', outputPrice: '8', embeddingPrice: '0', userDaily: '1', globalDaily: '5', reservation: '0.1' };
     fetch.mockImplementation((url, options) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve({ enabled: false, configured: false, runnable: false });
       if (url === billingUrl) return Promise.resolve(options?.method === 'POST'
         ? { enabled: false, configured: true, runnable: false }
         : { model: 'deepseek-flash', embeddingProvider: 'openrouter', embeddingModel: 'vector-model', enabled: false, values });
       return original(url, options);
     });
-    render(<AiPage />);
+    render(<NoteDiscoveryEnvironmentPanel canManage />);
 
     fireEvent.click(await screen.findByRole('button', { name: '配置计费与预算' }));
     fireEvent.change(await screen.findByLabelText(/全局每日上限/), { target: { value: '4' } });
@@ -120,12 +140,13 @@ describe('AiPage', () => {
   it('lets the owner enable discovery with an audited reason', async () => {
     const fetch = mockPage('owner');
     fetch.mockImplementation((url, options) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve({ enabled: options?.method === 'POST', runnable: options?.method === 'POST', configured: true });
       if (url === '/api/admin/auth/me') return Promise.resolve(session('owner'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
       return Promise.resolve(failures());
     });
-    render(<AiPage />);
+    render(<NoteDiscoveryEnvironmentPanel canManage />);
 
     fireEvent.click(await screen.findByRole('button', { name: '开启环境总开关' }));
     const dialog = within(screen.getByRole('dialog'));
@@ -149,6 +170,7 @@ describe('AiPage', () => {
 
   it('loads identity, usage, and failures independently', async () => {
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return new Promise(() => undefined);
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
@@ -165,6 +187,7 @@ describe('AiPage', () => {
 
   it('keeps failure data usable when the usage request fails', async () => {
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('owner'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.reject(new Error('用量不可用'));
@@ -179,6 +202,7 @@ describe('AiPage', () => {
 
   it('keeps usage and failure data visible when identity loading fails', async () => {
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.reject(new Error('身份不可用'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
@@ -194,6 +218,7 @@ describe('AiPage', () => {
 
   it('keeps usage data usable when the failure request fails', async () => {
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('owner'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
@@ -208,6 +233,7 @@ describe('AiPage', () => {
 
   it('renders explicit empty states for both usage and failures', async () => {
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('viewer'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve({ ...usage, groups: [] });
@@ -219,11 +245,12 @@ describe('AiPage', () => {
     expect(screen.getByText('暂无失败任务')).toBeInTheDocument();
   });
 
-  it('loads and retries note discovery configuration independently of AI usage', async () => {
+  it('loads and retries the migrated note discovery configuration panel', async () => {
     let environmentCalls = 0;
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
       if (url === '/api/admin/auth/me') return Promise.resolve(session('viewer'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) {
         environmentCalls += 1;
         if (environmentCalls === 1) return Promise.reject(new Error('环境配置暂不可读'));
@@ -231,10 +258,9 @@ describe('AiPage', () => {
       }
       return Promise.resolve(failures());
     });
-    render(<AiPage />);
+    render(<NoteDiscoveryEnvironmentPanel canManage={false} />);
     const panel = within(screen.getByRole('region', { name: '笔记发现 Agent' }));
     expect(await panel.findByRole('alert')).toHaveTextContent('环境配置暂不可读');
-    expect(screen.getByText('deepseek')).toBeInTheDocument();
     fireEvent.click(panel.getByRole('button', { name: '重新读取环境配置' }));
     expect(await panel.findByText('运行配置已就绪')).toBeInTheDocument();
     expect(panel.getByText('发现任务还需要后台 Worker 运行。')).toBeInTheDocument();
@@ -269,6 +295,7 @@ describe('AiPage', () => {
       groups: [{ ...usage.groups[0], provider: 'seven-day' }],
     };
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('viewer'));
       if (url.startsWith('/api/admin/ai/failures')) return Promise.resolve(failures([]));
@@ -303,6 +330,7 @@ describe('AiPage', () => {
       groups: [{ ...usage.groups[0], provider: 'seven-day' }],
     };
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('viewer'));
       if (url.startsWith('/api/admin/ai/failures')) return Promise.resolve(failures([]));
@@ -323,6 +351,7 @@ describe('AiPage', () => {
 
   it('paginates failures independently with nested pagination', async () => {
     const fetch = vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('owner'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(usage);
@@ -359,6 +388,7 @@ describe('AiPage', () => {
       ],
     };
     vi.spyOn(api, 'adminFetch').mockImplementation((url) => {
+      if (url === proactiveStatus) return Promise.resolve(proactiveEnvironment);
       if (url === discoveryStatus) return Promise.resolve(environment);
       if (url === '/api/admin/auth/me') return Promise.resolve(session('viewer'));
       if (url.startsWith('/api/admin/ai/usage')) return Promise.resolve(mixedUsage);
@@ -369,16 +399,17 @@ describe('AiPage', () => {
     const knownRow = await screen.findByRole('row', { name: /deepseek/ });
     const knownCells = within(knownRow).getAllByRole('cell');
     expect(knownCells[3]).toHaveTextContent('67%');
-    expect(knownCells[4]).toHaveTextContent('30');
-    expect(knownCells[5]).toHaveTextContent('50%');
-    expect(knownCells[6]).toHaveTextContent('¥2.00');
-    expect(knownCells[7]).toHaveTextContent('50%');
+    expect(within(knownCells[4]).getByText('30')).toBeInTheDocument();
+    expect(within(knownCells[4]).getByText('覆盖 50%')).toBeInTheDocument();
+    expect(within(knownCells[5]).getByText('¥2.00')).toBeInTheDocument();
+    expect(within(knownCells[5]).getByText('覆盖 50%')).toBeInTheDocument();
 
     const unknownRow = screen.getByRole('row', { name: /dashscope/ });
     const unknownCells = within(unknownRow).getAllByRole('cell');
-    expect(unknownCells[4]).toHaveTextContent('数据积累中');
-    expect(unknownCells[5]).toHaveTextContent('0%');
-    expect(unknownCells[6]).toHaveTextContent('数据积累中');
+    for (const cell of unknownCells.slice(4)) {
+      expect(within(cell).getByText('数据积累中')).toBeInTheDocument();
+      expect(within(cell).getByText('覆盖 0%')).toBeInTheDocument();
+    }
   });
 
   it.each([

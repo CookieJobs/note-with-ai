@@ -5,14 +5,16 @@ import ChatPage from './page';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../components/workspace/WorkspaceContext';
 import type { IChat } from '../../types';
 import { noteDiscoveries } from '../../services/noteDiscoveries';
-import { readChatSourceReturn } from '../../utils/chatSourceReturn';
+import { readChatSourceReturn, rememberChatSourceReturn } from '../../utils/chatSourceReturn';
 
-const { authFetch, router, searchParams } = vi.hoisted(() => ({
+const { authFetch, router, searchParams, readCurrentProactiveQuestion } = vi.hoisted(() => ({
   authFetch: vi.fn(),
+  readCurrentProactiveQuestion: vi.fn(),
   searchParams: { value: '' },
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 
+vi.mock('../../services/proactiveQuestions', () => ({ readCurrentProactiveQuestion, recordProactiveQuestionVisit: async () => ({ ok: true }) }));
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
   usePathname: () => '/chat',
@@ -80,6 +82,7 @@ describe('chat page entry', () => {
     localStorage.clear();
     sessionStorage.clear();
     authFetch.mockResolvedValue(sessionsResponse([history]));
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'legacy', question: null } }) });
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       configurable: true, value: vi.fn(),
     });
@@ -90,6 +93,111 @@ describe('chat page entry', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  });
+
+  it('shows a prepared question on entry and only binds an explicitly selected answer', async () => {
+    const question = { id: 'prepared-question', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      sourceNotes: [
+        { noteId: 'first-note', title: '之前的职业选择', noteDate: '2026-11-28T00:00:00.000Z' },
+        { noteId: 'second-note', title: '这周带新人', noteDate: '2026-11-29T00:00:00.000Z' },
+      ] };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'proactive', question } }) });
+    const sent: { questionId?: string; messages: { role: string; content: string }[] }[] = [];
+    authFetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url !== '/api/chat') return sessionsResponse([]);
+      const body = JSON.parse(String(options?.body));
+      sent.push(body);
+      const history = body.questionId ? [{ role: 'assistant', content: question.text }, ...body.messages] : body.messages;
+      return committedResponse({ id: 'committed-' + sent.length, title: '已保存', messages: history });
+    });
+    render(<ChatPage />);
+    await loadServerHistory();
+    expect(screen.getByText(question.text)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '之前的职业选择' })).toHaveAttribute('href', '/notes?highlight=first-note');
+    expect(screen.getByRole('link', { name: '这周带新人' })).toHaveAttribute('href', '/notes?highlight=second-note');
+    expect(screen.getByRole('button', { name: '为什么问我' })).toHaveAttribute('aria-expanded', 'false');
+    expect(noteDiscoveries.availability).not.toHaveBeenCalled();
+    const composer = screen.getByRole('textbox', { name: '聊天消息' });
+    fireEvent.change(composer, { target: { value: '我想聊别的' } });
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    await loadServerHistory();
+    expect(sent[0]?.questionId).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: '开启新对话' }));
+    await loadServerHistory();
+    fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
+    fireEvent.change(composer, { target: { value: '想，我也想参与决定方向。' } });
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    await loadServerHistory();
+    expect(sent[1]?.questionId).toBe(question.id);
+    expect(sent[1]?.messages.map(message => message.role)).toEqual(['user']);
+  });
+
+  it('temporarily collapses the prepared question and restores its actions without dismissing it', async () => {
+    const question = {
+      id: 'prepared-question', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      sourceNotes: [{ noteId: 'career', title: '之前的职业选择', noteDate: '2026-11-28T00:00:00.000Z' }],
+    };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'proactive', question } }) });
+    render(<ChatPage />);
+    await loadServerHistory();
+
+    const card = screen.getByRole('region', { name: '有个问题想问你' });
+    const toggle = within(card).getByRole('button', { name: '暂时略过' });
+    toggle.focus();
+    await act(async () => { fireEvent.click(toggle); });
+
+    expect(card).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: '功能说明' })).toBeVisible();
+    expect(within(card).queryByRole('heading', { name: question.text })).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: '继续查看' })).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(authFetch).not.toHaveBeenCalledWith(expect.stringContaining('/feedback'), expect.anything());
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(card).getByRole('heading', { name: question.text })).toBeVisible();
+    expect(within(card).getByRole('link', { name: '之前的职业选择' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: '为什么问我' })).toBeVisible();
+    fireEvent.click(within(card).getByRole('button', { name: '回答这个问题' }));
+    expect(within(card).getByRole('status')).toHaveTextContent('正在回答这个问题');
+    expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveFocus();
+  });
+
+  it('returns from an original note to the same prepared question and preserves the answer draft', async () => {
+    const question = {
+      id: 'prepared-question', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      sourceNotes: [{ noteId: 'career', title: '之前的职业选择', noteDate: '2026-11-28T00:00:00.000Z' }],
+    };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'proactive', question } }) });
+    const original = render(<ChatPage />);
+    await loadServerHistory();
+    fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '聊天消息' }), { target: { value: '先回看原笔记再写' } });
+    fireEvent.click(screen.getByRole('link', { name: '之前的职业选择' }));
+    expect(router.push).toHaveBeenCalledWith('/notes?highlight=career&fromQuestion=prepared-question');
+    expect(readChatSourceReturn('user-1')).toMatchObject({
+      questionId: question.id, noteId: 'career', answering: true, draft: '先回看原笔记再写',
+    });
+    original.unmount();
+    searchParams.value = 'question=prepared-question';
+    render(<ChatPage />);
+    await loadServerHistory();
+    expect(screen.getByRole('heading', { name: question.text })).toBeVisible();
+    expect(screen.getByText('正在回答这个问题')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue('先回看原笔记再写');
+    expect(readChatSourceReturn('user-1')).toBeNull();
+  });
+
+  it('preserves the draft as ordinary chat when the original question is no longer current', async () => {
+    rememberChatSourceReturn({ kind: 'question', userId: 'user-1', questionId: 'old', noteId: 'career',
+      answering: true, draft: '原来的草稿', scrollTop: 0 });
+    searchParams.value = 'question=old';
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'proactive',
+      question: { id: 'new', text: '另一个问题', expiresAt: new Date(Date.now() + 60_000).toISOString() } } }) });
+    render(<ChatPage />);
+    await loadServerHistory();
+    expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue('原来的草稿');
+    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
   });
 
   it('registers current real history with the workspace without rendering a second history column', async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 
 import styles from '../admin.module.scss';
 import NoteDiscoveryBillingForm from './NoteDiscoveryBillingForm';
@@ -9,7 +10,7 @@ import type { NoteDiscoveryEnvironment } from '../lib/contracts';
 
 const endpoint = '/api/admin/ai/note-discovery-status';
 
-export default function NoteDiscoveryEnvironmentPanel({ canManage }: { canManage: boolean }) {
+export default function NoteDiscoveryEnvironmentPanel({ canManage, inManagement, onChanged }: { canManage: boolean; inManagement?: boolean; onChanged?: () => void }) {
   const [environment, setEnvironment] = useState<NoteDiscoveryEnvironment | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -37,7 +38,9 @@ export default function NoteDiscoveryEnvironmentPanel({ canManage }: { canManage
       <div className={styles.panelHeader}>
         <div>
           <h3 className={styles.panelTitle} id="note-discovery-environment-title">笔记发现 Agent</h3>
-          <p className={styles.panelDescription}>总开关适用于已获试用权限的用户。试用权限在用户详情中设置。</p>
+          <p className={styles.panelDescription}>总开关适用于已获试用权限的用户。{inManagement
+            ? <Link href="/admin/ai/trials" className={styles.textLink}>管理试用名单</Link>
+            : '试用权限在用户详情中设置。'}</p>
         </div>
         {environment && <NoteDiscoveryEnvironmentStatus environment={environment} />}
       </div>
@@ -84,6 +87,7 @@ export default function NoteDiscoveryEnvironmentPanel({ canManage }: { canManage
         setEnvironment(updated);
         setBillingOpen(false);
         setSaved(true);
+        onChanged?.();
       }} />}
       {saved && <p role="status">计费与预算已保存。</p>}
       {target !== null && (
@@ -97,10 +101,11 @@ export default function NoteDiscoveryEnvironmentPanel({ canManage }: { canManage
             });
             setEnvironment(updated);
             setTarget(null);
+            onChanged?.();
           }}
         />
       )}
-      {environment?.runnable && <p className={styles.panelDescription}>发现任务还需要后台 Worker 运行。</p>}
+      {!inManagement && environment?.runnable && <p className={styles.panelDescription}>发现任务还需要后台 Worker 运行。</p>}
     </section>
   );
 }

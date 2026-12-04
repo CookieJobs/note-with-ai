@@ -171,6 +171,16 @@ button.dangerButton:hover:not(:disabled) { background: #ffe3e8; border-color: #d
 .table textarea { min-width: 180px; min-height: 76px; }
 .table :is(input, select, textarea) { font-size: 12px; }
 .table .numeric, .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.taskIdCell { white-space: nowrap; }
+.taskIdCell button.taskIdCopy {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--admin-accent);
+  cursor: pointer;
+  user-select: all;
+}
+.taskIdCell button.taskIdCopy:hover { background: transparent; text-decoration: underline; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
 .statusBadge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 550; line-height: 1.5; white-space: nowrap; }
 .statusGood { background: #e8f5ed; color: var(--admin-success); }

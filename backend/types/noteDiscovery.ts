@@ -44,7 +44,23 @@ export interface DiscoveryRunFence {
   generation: number;
 }
 
+export interface ProactiveProviderCall {
+  attempt: number;
+  requestId: string;
+  model: string;
+  startedAt: Date;
+  finishedAt?: Date;
+  durationMs?: number;
+  delivery?: 'not_sent' | 'delivery_unknown' | 'response_received';
+  response?: 'ok' | 'tools' | 'retryable_error' | 'error' | 'length';
+  phase?: 'dns' | 'connect' | 'tls' | 'timeout' | 'cancelled' | 'transport' | 'http' | 'response' | 'dispatch';
+  code?: string;
+  httpStatus?: number;
+}
+
 export interface DiscoveryRunRecord {
+  outcomeReason?: string;
+  providerCalls?: ProactiveProviderCall[];
   userId: Types.ObjectId;
   trigger: DiscoveryTrigger;
   status: DiscoveryRunStatus;

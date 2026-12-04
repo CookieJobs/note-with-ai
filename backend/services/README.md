@@ -42,3 +42,11 @@
 [apiClient.ts](../utils/apiClient.ts) 提供通用 HTTP 与 DeepSeek 客户端。DeepSeek 默认最多两次 HTTP 总尝试；流式首响应和空闲等待各 45 秒，总时限 120 秒，仅收到 `[DONE]` 或 `finish_reason=stop/length` 才视为完整结束。流式错误日志限于请求 ID、阶段、错误分类、HTTP 状态、白名单网络原因和耗时。生产环境不记录完整模型响应；其他调试输出保留已有截断限制。
 
 发现列表仅显式 `admit:true` 才初始化/协调调度；`admit:false`（公共 GET 默认）读取最新状态，不派生新生成轮次，真实首次曝光仍保留原有可见性及日上限收据。发现对话明确重试仅接受落库 `failed/CHAT_BUDGET_EXHAUSTED` 且无发送标记、预留、回答或清理标记的上次尝试；`retryOfRequestId` 经服务端验证并确定性派生下一 ID，同一上次失败的并发重试与响应丢失回放只有一个付费胜者。已提交回答优先，运行中及已付费/未知投递不提供重新申请资格。HTTP/SSE 只为确认未发送的预算拒绝公开 `retryEligible/requestId`。
+
+## 主动提问
+
+[proactiveQuestionWorker](proactiveQuestionWorker.ts) 在后台按账号探测已保存文字的变化。[proactiveQuestionRuntime](proactiveQuestionRuntime.ts) 与笔记发现独立轮询，共用现有运行时计费版本与预算账本。任务在专用集合中按账号本地自然日限制，派发前核对账号、租约、启用代数和预算。失效租约的预留按未知费用结算。
+
+Admin 的 AI 管理页提供生成开关及 Worker 心跳。用户详情页可开放或撤销试用。已有环境变量仅在对应的后台设置尚未保存时生效，初始默认关闭且名单为空。付费生成依赖共享计费环境以及后台 worker。关闭生成开关后，已准备的问题可供仍获试用权限的用户读取。
+
+聊天路由提供只读的 current/evidence 接口。设置和显式反馈另走写接口。首答提交使用 [proactiveQuestionAnswer](proactiveQuestionAnswer.ts)，以唯一会话记录和请求标识提供可重放的持久提交。后续对话追加到已有历史，保留首答的消息标识。验收入口为 `proactiveQuestionStore.test.ts` 和共享账本测试。

@@ -6,7 +6,7 @@ import { Types } from 'mongoose';
 import NoteDiscoveryBudget, {
   PROVIDER_DELIVERY_DISPOSITIONS, type BudgetReservation, type ProviderDeliveryDisposition,
 } from '../models/NoteDiscoveryBudget';
-import NoteDiscoveryRun from '../models/NoteDiscoveryRun';
+import NoteDiscoveryRun, { ProactiveQuestionRun } from '../models/NoteDiscoveryRun';
 import Chat from '../models/Chat';
 import { NoteDiscoveryChatTurn } from '../models/NoteDiscoveryChatTurn';
 import type { DiscoveryRunFence } from '../types/noteDiscovery';
@@ -103,13 +103,19 @@ export class DiscoveryReservationRecoveryError extends Error {
   constructor() { super('discovery_reservation_requires_lease_recovery'); }
 }
 
+function budgetOperationModel(kind: BudgetReservation['operationKind']): typeof NoteDiscoveryChatTurn {
+  if (kind === 'conversation') return NoteDiscoveryChatTurn;
+  const model = kind === 'proactive_question' ? ProactiveQuestionRun : NoteDiscoveryRun;
+  return model as unknown as typeof NoteDiscoveryChatTurn;
+}
+
 export class NoteDiscoveryBudgetService {
   constructor(
     private readonly settings: BudgetSettings | (() => Promise<BudgetSettings>),
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async reserve(runId: string, userId: string, generation: number, estimate: CostEstimate, options?: ReserveOptions, operationKind: 'discovery' | 'conversation' = 'discovery'): Promise<BudgetReservation | null> {
+  async reserve(runId: string, userId: string, generation: number, estimate: CostEstimate, options?: ReserveOptions, operationKind: NonNullable<BudgetReservation['operationKind']> = 'discovery'): Promise<BudgetReservation | null> {
     if (options?.signal.aborted) return null;
     const { enabled, userCapMicros, globalCapMicros, attemptCapMicros, prices, billingRevision } =
       typeof this.settings === 'function' ? await this.settings() : this.settings;
@@ -129,7 +135,7 @@ export class NoteDiscoveryBudgetService {
     if (await isDiscoveryUserCleaningUp(userId)) return null;
     const createdAt = this.now();
     const owner = new Types.ObjectId(userId);
-    const operationModel: typeof NoteDiscoveryChatTurn = operationKind === 'conversation' ? NoteDiscoveryChatTurn : NoteDiscoveryRun;
+    const operationModel = budgetOperationModel(operationKind);
     const run: any = await operationModel.findOne({
       _id: runId, userId: owner, generation, status: 'running', leaseUntil: { $gt: createdAt },
       recoveringGeneration: null, executionCancelled: { $ne: true },
@@ -213,8 +219,8 @@ export class NoteDiscoveryBudgetService {
   }
 
   /** An irreversible cleanup tombstone makes an expired operation safe to settle without a live lease. */
-  async recoverCleanupOperation(kind: 'discovery' | 'conversation', id: string): Promise<void> {
-    const model: typeof NoteDiscoveryChatTurn = kind === 'conversation' ? NoteDiscoveryChatTurn : NoteDiscoveryRun;
+  async recoverCleanupOperation(kind: NonNullable<BudgetReservation['operationKind']>, id: string, remove = true): Promise<void> {
+    const model = budgetOperationModel(kind);
     const operation: any = await model.findOne({ _id: id, cleanupRequested: true, $or: [
       { status: { $ne: 'running' } }, { leaseUntil: { $lte: this.now() } },
     ] }).lean();
@@ -226,7 +232,7 @@ export class NoteDiscoveryBudgetService {
         await this.applySettlement(reservation, { kind: 'unknown', reason: 'account cleanup' }, 'delivery_unknown');
       }
     }
-    await model.deleteOne({ _id: operation._id, cleanupRequested: true });
+    if (remove) await model.deleteOne({ _id: operation._id, cleanupRequested: true });
   }
 
   /** Called by the independent worker; expired attempts are never retried. */
@@ -268,7 +274,7 @@ export class NoteDiscoveryBudgetService {
       if (reservation.outcome === 'overrun') throw new DiscoveryBudgetOverrunError();
       return;
     }
-    const operationModel: typeof NoteDiscoveryChatTurn = reservation.operationKind === 'conversation' ? NoteDiscoveryChatTurn : NoteDiscoveryRun;
+    const operationModel = budgetOperationModel(reservation.operationKind);
     const current = await operationModel.exists({
       _id: reservation.runId, userId: reservation.userId, generation, status: 'running',
       leaseToken: reservation.leaseToken, leaseUntil: { $gt: this.now() }, recoveringGeneration: null,

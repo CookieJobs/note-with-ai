@@ -151,6 +151,58 @@ test('Admin can persist and audit per-user trial access and cancel a queued run'
       assert.equal((await request(statusPath, 'owner', enable)).status, 200);
       assert.deepEqual(await getDiscovery(userId), { available: true });
       assert.equal((await request(billingPath, 'owner', billing)).status, 400);
+      const proactivePath = '/ai/proactive-question-status';
+      const proactiveAccount = '/users/' + userId + '/proactive-question-access';
+      const proactiveEnable = { enabled: true, reason: '验证主动提问后台开关' };
+      const { hasProactiveQuestionAccess, getProactiveQuestionRollout, nextProactiveQuestionAccount,
+        recordProactiveQuestionWorkerHeartbeat } = await import('../services/proactiveQuestionRollout');
+      const { default: chatRouter } = await import('../routes/chat');
+      const customerApp = express().use('/chat', chatRouter).use(globalErrorHandler);
+      const customer = customerApp.listen(0, '127.0.0.1');
+      await once(customer, 'listening');
+      const customerAddress = customer.address();
+      assert(customerAddress && typeof customerAddress !== 'string');
+      const customerPort = customerAddress.port;
+      const userToken = generateToken({ userId: String(userId), username: 'trial', email: 'trial@example.invalid' });
+      async function experience() {
+        const response = await fetch(`http://127.0.0.1:${customerPort}/chat/proactive-question/current`, {
+          headers: { Authorization: 'Bearer ' + userToken },
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).data.experience;
+      }
+      try {
+        assert.equal((await request(proactivePath, 'viewer')).data.workerOnline, false);
+        await recordProactiveQuestionWorkerHeartbeat();
+        assert.equal((await request(proactivePath, 'viewer')).data.workerOnline, true);
+        assert.equal((await request(proactivePath, 'operator', proactiveEnable)).status, 403);
+        assert.equal((await request(proactivePath, 'owner', proactiveEnable, 'https://untrusted.example.invalid')).status, 403);
+        assert.equal((await request(proactivePath, 'owner', proactiveEnable)).data.enabled, true);
+        const revision = (await getProactiveQuestionRollout()).revision;
+        await request(proactivePath, 'owner', { ...proactiveEnable, enabled: false });
+        assert.equal((await getProactiveQuestionRollout()).enabled, false);
+        assert.ok((await getProactiveQuestionRollout()).revision > revision);
+        assert.equal(await experience(), 'legacy');
+        assert.equal((await request(proactiveAccount, 'viewer', grant)).status, 403);
+        assert.deepEqual((await request(proactiveAccount, 'operator', grant)).data, { granted: true });
+        assert.equal(await hasProactiveQuestionAccess(String(userId)), true);
+        assert.equal(String((await nextProactiveQuestionAccount())?._id), String(userId));
+        assert.equal(await experience(), 'proactive');
+        config.PROACTIVE_QUESTION_ACCOUNT_IDS.push(String(userId));
+        try {
+          await request(proactiveAccount, 'operator', { ...grant, granted: false });
+          assert.equal(await hasProactiveQuestionAccess(String(userId)), false);
+          assert.equal(await nextProactiveQuestionAccount(), null);
+          assert.equal(await experience(), 'legacy');
+        } finally {
+          config.PROACTIVE_QUESTION_ACCOUNT_IDS.splice(config.PROACTIVE_QUESTION_ACCOUNT_IDS.indexOf(String(userId)), 1);
+        }
+        assert.equal(await AdminAuditLog.countDocuments({ action: 'ai.proactive_question_environment_changed', status: 'succeeded' }), 2);
+        assert.equal(await AdminAuditLog.countDocuments({ action: 'user.proactive_question_access_changed', status: 'succeeded' }), 2);
+      } finally {
+        await new Promise<void>(resolve => customer.close(() => resolve()));
+      }
+
       const { getRuntimeDiscoveryProvider } = await import('../services/noteDiscoveryProvider');
       const { getNoteDiscoveryRuntime } = await import('../services/noteDiscoveryEnvironment');
       const previousKey = config.DEEPSEEK_API_KEY;

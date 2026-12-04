@@ -20,6 +20,8 @@ interface UseChatStreamReturn {
     setSessions: React.Dispatch<React.SetStateAction<IChat[]>>,
     onAccepted?: () => void,
     retryOfRequestId?: string,
+    questionId?: string,
+    onQuestionError?: (code: string, sessionId?: string) => void,
   ) => Promise<boolean>;
 }
 
@@ -122,6 +124,8 @@ export const useChatStream = (
     setSessions: React.Dispatch<React.SetStateAction<IChat[]>>,
     onAccepted?: () => void,
     retryOfRequestId?: string,
+    questionId?: string,
+    onQuestionError?: (code: string, sessionId?: string) => void,
   ) => {
     if (loadingRef.current) {
       return false;
@@ -149,19 +153,20 @@ export const useChatStream = (
       ? currentSession.messages
       : [...currentSession.messages, userMessage];
 
-    const turnKey = JSON.stringify([userId, currentSession.id, updatedMessages.length, input]);
-    const requestStorageKey = `chat_discovery_turn_${userId}_${currentSession.id}`;
+    const turnKey = JSON.stringify([userId, questionId ?? currentSession.id, updatedMessages.length, input]);
+    const isDiscovery = currentSession.sourceMode === 'multi_note_discovery';
+    const requestStorageKey = questionId ? `chat_question_turn_${userId}_${questionId}` : `chat_discovery_turn_${userId}_${currentSession.id}`;
     let storedRequest: { key?: string; id?: string; retryOfRequestId?: string } = {};
     try { storedRequest = JSON.parse(sessionStorage.getItem(requestStorageKey) || '{}'); } catch {}
     const requestId = turnRequests.current.get(turnKey) || (storedRequest.key === turnKey ? storedRequest.id : undefined) || crypto.randomUUID();
     const effectiveRetryOf = retryOfRequestId || (storedRequest.key === turnKey ? storedRequest.retryOfRequestId : undefined);
-    if (currentSession.sourceMode === 'multi_note_discovery') {
+    if (isDiscovery || questionId) {
       try { sessionStorage.setItem(requestStorageKey, JSON.stringify({ key: turnKey, id: requestId, retryOfRequestId: effectiveRetryOf })); } catch {}
     }
     turnRequests.current.set(turnKey, requestId);
 
     // 先更新本地状态
-    updateSessionMessages(currentSession.id, updatedMessages, userId);
+    if (!questionId) updateSessionMessages(currentSession.id, updatedMessages, userId);
     loadingRef.current = true;
     setLoading(true);
     setActiveSessionId(currentSession.id);
@@ -204,6 +209,7 @@ export const useChatStream = (
           messages: updatedMessages.map(({ sourceSnapshot: _sourceSnapshot, sourceSnapshots: _sourceSnapshots, ...message }) => message),
           sessionId: serverSessionId,
           ...(currentSession.sourceMode === 'multi_note_discovery' ? { requestId, ...(effectiveRetryOf ? { retryOfRequestId: effectiveRetryOf } : {}) } : {}),
+          ...(questionId ? { questionId, requestId } : {}),
           sourceNoteId: currentSession.sourceNoteId,
         }),
       });
@@ -265,6 +271,7 @@ export const useChatStream = (
           }
           if (typeof data.error === 'string') {
             if (data.retryEligible === true && data.code === 'CHAT_BUDGET_EXHAUSTED' && typeof data.requestId === 'string') eligibleRetryRequest = data.requestId;
+            if (questionId && typeof data.code === 'string') onQuestionError?.(data.code, typeof data.sessionId === 'string' ? data.sessionId : undefined);
             shouldStop = true;
             throw new Error(data.error);
           }
@@ -275,7 +282,7 @@ export const useChatStream = (
               ...updatedMessages,
               { role: 'assistant', content: assistantReply }
             ];
-            updateSessionMessages(effectiveSessionId, currentMessages, userId);
+            if (!questionId) updateSessionMessages(effectiveSessionId, currentMessages, userId);
           } else if (data.type === 'committed' && data.session && typeof data.session === 'object') {
             const nextSession = data.session as CommittedSessionPayload;
             const committedSessionId = nextSession.id || nextSession._id || effectiveSessionId;
@@ -283,7 +290,7 @@ export const useChatStream = (
             hasCommittedSession = true;
             setRetryableFailure(null);
             turnRequests.current.delete(turnKey);
-            if (currentSession.sourceMode === 'multi_note_discovery') { try { sessionStorage.removeItem(requestStorageKey); } catch {} }
+            if (isDiscovery || questionId) { try { sessionStorage.removeItem(requestStorageKey); } catch {} }
             if (committedSessionId !== effectiveSessionId) {
               onSessionIdChange?.(effectiveSessionId, committedSessionId);
             }
@@ -304,7 +311,7 @@ export const useChatStream = (
       if (!isCurrentOwner()) return false;
       setRetryableFailure(eligibleRetryRequest ? { sessionId: effectiveSessionId, requestId: eligibleRetryRequest, input } : null);
       setErrorSessionId(effectiveSessionId);
-      if (!hasCommittedSession) {
+      if (!hasCommittedSession && !questionId) {
         updateSessionMessages(effectiveSessionId, updatedMessages, userId);
       }
       if (isAbortError(err)) {

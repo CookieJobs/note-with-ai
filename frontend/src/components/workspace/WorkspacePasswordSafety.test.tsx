@@ -9,6 +9,10 @@ const m = vi.hoisted(() => ({ logout: vi.fn(), changePassword: vi.fn(), save: vi
   dirty: false, currentUser: null as { id: string } | null, token: 'original-token' as string | null }));
 vi.mock('next/navigation', () => ({ usePathname: m.path, useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../../utils/auth', () => ({ getUser: () => m.currentUser, getToken: () => m.token, logout: m.logout }));
+vi.mock('../../services/proactiveQuestions', () => ({
+  proactiveQuestionEndpoint: '/api/chat/proactive-question',
+  readProactiveQuestionPreferences: async () => ({ ok: false }),
+}));
 vi.mock('../../services/inspirationService', () => ({ getUnviewedInspirationCount: async () => 0 }));
 vi.mock('../../hooks/useInspirationSettings', () => ({ useInspirationSettings: () => ({ settings: { enabled: false }, loading: false, saving: false, error: null, refetch: vi.fn(), setEnabled: vi.fn() }) }));
 vi.mock('./useWorkspaceRecentNotes', () => ({ useWorkspaceRecentNotes: () => ({ recentNotes: [], setRecentNotes: vi.fn(), status: 'ready', retry: vi.fn() }) }));

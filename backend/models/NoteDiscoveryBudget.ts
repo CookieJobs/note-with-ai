@@ -6,7 +6,7 @@ export type ProviderDeliveryDisposition = typeof PROVIDER_DELIVERY_DISPOSITIONS[
 export interface BudgetReservation {
   id: string;
   day: string;
-  operationKind?: 'discovery' | 'conversation';
+  operationKind?: 'discovery' | 'conversation' | 'proactive_question';
   runId: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
   generation: number;
@@ -49,7 +49,7 @@ const UserBudgetSchema = new mongoose.Schema<UserBudget>({
 const ReservationSchema = new mongoose.Schema<BudgetReservation>({
   id: { type: String, required: true, maxlength: 48 },
   day: { type: String, required: true, maxlength: 10 },
-  operationKind: { type: String, enum: ['discovery', 'conversation'] },
+  operationKind: { type: String, enum: ['discovery', 'conversation', 'proactive_question'] },
   runId: { type: mongoose.Schema.Types.ObjectId, required: true },
   userId: { type: mongoose.Schema.Types.ObjectId, required: true },
   generation: nonnegativeInteger,

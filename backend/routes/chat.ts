@@ -1,11 +1,12 @@
 /*
-Input: 待补充
-Output: 待补充
+Input: 已认证的聊天、会话与主动提问请求
+Output: 流式聊天及只读主动提问路由
 Pos: 后端 模块
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
 // backend/routes/chat.ts
 import express from 'express';
+import { getCurrentProactiveQuestion, getProactiveQuestionEvidence, getProactiveQuestionPreferences, recordProactiveQuestionVisit, revokeProactiveQuestionFeedback, submitProactiveQuestionFeedback, updateProactiveQuestionPreference } from '../controllers/proactiveQuestionController';
 import { 
   saveChatSession, 
   getChatSessions, 
@@ -20,6 +21,14 @@ import { validate } from '../middleware/validate';
 import { saveSessionSchema, deleteSessionSchema, streamChatSchema, summarizeTitleSchema } from '../schemas/chatSchemas';
 
 const router = express.Router();
+
+router.post('/proactive-question/visit', authenticateToken, asyncHandler(recordProactiveQuestionVisit));
+router.get('/proactive-question/preferences', authenticateToken, asyncHandler(getProactiveQuestionPreferences));
+router.patch('/proactive-question/preferences', authenticateToken, asyncHandler(updateProactiveQuestionPreference));
+router.post('/proactive-question/:questionId/feedback', authenticateToken, asyncHandler(submitProactiveQuestionFeedback));
+router.delete('/proactive-question/feedback/:feedbackId', authenticateToken, asyncHandler(revokeProactiveQuestionFeedback));
+router.get('/proactive-question/current', authenticateToken, asyncHandler(getCurrentProactiveQuestion));
+router.get('/proactive-question/:questionId/evidence', authenticateToken, asyncHandler(getProactiveQuestionEvidence));
 
 // 保存聊天记录
 router.post('/save', authenticateToken, validate(saveSessionSchema), asyncHandler(saveChatSession));

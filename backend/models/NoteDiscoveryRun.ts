@@ -70,6 +70,8 @@ NoteDiscoveryRunSchema.index({ userId: 1 }, {
 });
 NoteDiscoveryRunSchema.index({ status: 1, leaseUntil: 1 });
 NoteDiscoveryRunSchema.index({ status: 1, availableAt: 1 });
+NoteDiscoveryRunSchema.index({ createdAt: -1, _id: -1 });
+NoteDiscoveryRunSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 NoteDiscoveryRunSchema.index({ userId: 1, trigger: 1, createdAt: -1 });
 NoteDiscoveryRunSchema.index({ updatedAt: 1 }, {
   partialFilterExpression: { pendingWatermark: { $exists: true } },
@@ -77,5 +79,25 @@ NoteDiscoveryRunSchema.index({ updatedAt: 1 }, {
 
 export const NoteDiscoveryRun = (mongoose.models.NoteDiscoveryRun as mongoose.Model<DiscoveryRunRecord>)
   || mongoose.model<DiscoveryRunRecord>('NoteDiscoveryRun', NoteDiscoveryRunSchema);
+
+// Dedicated collection keeps the active-run and idempotency indexes independent.
+const ProactiveQuestionRunSchema = NoteDiscoveryRunSchema.clone();
+ProactiveQuestionRunSchema.add({
+  outcomeReason: { type: String, maxlength: 64 },
+  providerCalls: { type: [new mongoose.Schema({
+    attempt: { type: Number, required: true },
+    requestId: { type: String, required: true, maxlength: 36 },
+    model: { type: String, required: true, maxlength: 80 },
+    startedAt: { type: Date, required: true },
+    finishedAt: Date,
+    durationMs: nonnegativeInteger,
+    delivery: String,
+    response: String,
+    phase: String,
+    code: { type: String, maxlength: 64 },
+    httpStatus: Number,
+  }, { _id: false })], default: undefined },
+});
+export const ProactiveQuestionRun = mongoose.model<DiscoveryRunRecord>('ProactiveQuestionRun', ProactiveQuestionRunSchema);
 
 export default NoteDiscoveryRun;

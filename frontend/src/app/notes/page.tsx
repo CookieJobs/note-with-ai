@@ -1,5 +1,5 @@
 /*
-Input: 真实卡片列表、只读搜索/月历、highlight 来源、fromChat 原会话标记、新建意图与持久工作区
+Input: 真实卡片列表、只读搜索/月历、highlight 来源、对话与主动提问来源标记、新建意图与持久工作区
 Output: 列表、笔记发现、阅读与编辑流程；列表搜索与详情操作接入固定顶栏，相关跳转保留原会话，返回经过未保存保护
 Pos: notes 页面入口；修改时同步 ./README.md
 */
@@ -90,10 +90,20 @@ function NotesContent() {
   }, [searchInput, composingSearch]);
   const highlightId = searchParams.get('highlight') || '';
   const fromChat = searchParams.get('fromChat') || '';
+  const fromQuestion = searchParams.get('fromQuestion') || '';
   useEffect(() => {
-    setChatReturn(user?.id && fromChat ? readChatSourceReturn(user.id) : null);
-  }, [user?.id, fromChat]);
-  const returnContext = chatReturn?.userId === user?.id && chatReturn?.sessionId === fromChat ? chatReturn : null;
+    setChatReturn(user?.id && (fromChat || fromQuestion) ? readChatSourceReturn(user.id) : null);
+  }, [user?.id, fromChat, fromQuestion, highlightId]);
+  const sameAccount = chatReturn?.userId === user?.id;
+  const sessionReturn = sameAccount && fromChat && !fromQuestion && chatReturn?.kind !== 'question'
+    && chatReturn?.sessionId === fromChat ? chatReturn : null;
+  const questionReturn = sameAccount && fromQuestion && !fromChat && chatReturn?.kind === 'question' && chatReturn.questionId === fromQuestion
+    && chatReturn.noteId === highlightId ? chatReturn : null;
+  const returnContext = sessionReturn ?? questionReturn;
+  const chatReturnHref = questionReturn ? '/chat?question=' + encodeURIComponent(questionReturn.questionId)
+    : sessionReturn ? '/chat?session=' + encodeURIComponent(sessionReturn.sessionId) : null;
+  const chatReturnLabel = questionReturn ? '返回当前提问' : '返回刚才的对话';
+  const chatReturnTitle = questionReturn ? 'AI 主动提问' : sessionReturn?.sessionTitle?.trim() || '刚才的对话';
   const composeIntent = searchParams.get('compose') === '1';
   // The URL owns this view so ordinary workspace navigation and history traversal
   // can leave it without relying on an unrelated highlight change.
@@ -142,9 +152,9 @@ function NotesContent() {
     const cards = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-note-id]') ?? []);
     lastOpenedIndex.current = Math.max(0, cards.findIndex(card => card.dataset.noteId === id));
     listScroll.current = listRef.current?.scrollTop ?? listScroll.current;
-    const origin = returnContext ? '&fromChat=' + encodeURIComponent(returnContext.sessionId) : '';
+    const origin = sessionReturn ? '&fromChat=' + encodeURIComponent(sessionReturn.sessionId) : '';
     go('/notes?highlight=' + encodeURIComponent(id) + origin);
-  }, [go, returnContext]);
+  }, [go, sessionReturn]);
   const discuss = async (note: Note) => {
     if (discussionRequest.current || !user?.id) return;
     const request = {};
@@ -272,10 +282,9 @@ function NotesContent() {
     <ArrowLeft size={15} aria-hidden="true" />
     <span className={styles.detailActionLabel}>{editorActive ? '返回' : '返回笔记'}</span>
   </button>;
-  const backToChat = returnContext && <button type="button" className={styles.primaryButton}
-    title={returnContext.sessionTitle?.trim() || '回到刚才的位置，继续未发送的内容'}
-    onClick={() => go('/chat?session=' + encodeURIComponent(returnContext.sessionId))}>
-    <ArrowLeft size={15} aria-hidden="true" />返回刚才的对话
+  const backToChat = chatReturnHref && <button type="button" className={styles.primaryButton}
+    title={chatReturnTitle} onClick={() => go(chatReturnHref)}>
+    <ArrowLeft size={15} aria-hidden="true" />{chatReturnLabel}
   </button>;
 
   const renderDiscoveryLayout = (entry?: ReactNode, reader?: ReactNode) => <>
@@ -321,9 +330,9 @@ function NotesContent() {
         onSession={session => go('/chat?session=' + encodeURIComponent(session.id))} /> : renderDiscoveryLayout()}
       {detail && <section className={styles.detail} aria-label="笔记详情">
         {!editorActive && workspace?.topbarBack && <WorkspaceBackButton
-          label={returnContext ? '返回刚才的对话' : '返回笔记'}
-          title={returnContext?.sessionTitle}
-          onClick={() => go(returnContext ? '/chat?session=' + encodeURIComponent(returnContext.sessionId) : '/notes')} />}
+          label={returnContext ? chatReturnLabel : '返回笔记'}
+          title={returnContext ? chatReturnTitle : undefined}
+          onClick={() => go(chatReturnHref ?? '/notes')} />}
         {!editorActive && topbar && returnContext && createPortal(<nav className={styles.detailNav} aria-label="笔记导航">
           {backToList}
         </nav>, topbar)}
@@ -331,7 +340,7 @@ function NotesContent() {
           <div className={styles.chatReturnInner}>
             {backToChat}
             <div className={styles.chatReturnCopy}>
-              <strong title={returnContext.sessionTitle?.trim() || '刚才的对话'}>{returnContext.sessionTitle?.trim() || '刚才的对话'}</strong>
+              <strong title={chatReturnTitle}>{chatReturnTitle}</strong>
               <span>回到刚才的位置，继续未发送的内容</span>
             </div>
           </div>

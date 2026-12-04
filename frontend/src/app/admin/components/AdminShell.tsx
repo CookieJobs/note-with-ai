@@ -22,7 +22,7 @@ type NavigationItem = {
 const navigationItems: NavigationItem[] = [
   { key: 'overview', label: '概览', href: '/admin', icon: LayoutDashboard },
   { key: 'users', label: '用户', href: '/admin/users', icon: Users },
-  { key: 'ai', label: 'AI 使用', href: '/admin/ai', icon: Activity },
+  { key: 'ai', label: 'AI', href: '/admin/ai/agents', icon: Activity },
   { key: 'feedback', label: '反馈', href: '/admin/feedback', icon: MessageSquare },
   { key: 'system', label: '系统', href: '/admin/system', icon: ShieldCheck },
   { key: 'audit', label: '审计', href: '/admin/audit', icon: ScrollText },
@@ -41,6 +41,8 @@ const visibleNavigation: Record<AdminRole, NavigationItem['key'][]> = {
 
 export default function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  // Keep the AI section shell mounted when navigating between its sibling routes.
+  const sessionScope = pathname.startsWith('/admin/ai/') ? '/admin/ai' : pathname;
   const router = useRouter();
   const [admin, setAdmin] = useState<AdminIdentity | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +52,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const [verificationAttempt, setVerificationAttempt] = useState(0);
 
   useEffect(() => {
-    if (pathname === '/admin/login') {
+    if (sessionScope === '/admin/login') {
       setLoading(false);
       return;
     }
@@ -85,7 +87,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [pathname, verificationAttempt]);
+  }, [sessionScope, verificationAttempt]);
 
   async function logout() {
     setLogoutError('');
@@ -125,7 +127,10 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   if (!admin) return <main className={`${styles.adminTheme} ${styles.center}`}>会话已失效，请重新登录</main>;
 
   const allowed = visibleNavigation[admin.role];
-  const isCurrent = (href: string) => href === '/admin' ? pathname === href : pathname.startsWith(`${href}/`) || pathname === href;
+  const isCurrent = (href: string) => {
+    const section = href === '/admin/ai/agents' ? '/admin/ai' : href;
+    return section === '/admin' ? pathname === section : pathname === section || pathname.startsWith(`${section}/`);
+  };
   const currentPage = navigationItems.find((item) => isCurrent(item.href));
   return (
     <div className={`${styles.adminTheme} ${styles.shell}`}>
@@ -156,10 +161,10 @@ export default function AdminShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <div className={styles.workspace}>
-        <header className={styles.topbar}>
+        {currentPage?.key !== 'ai' && <header className={styles.topbar}>
           <span>工作空间<span className={styles.breadcrumbDivider}>/</span><strong>{currentPage?.label ?? '后台'}</strong></span>
           <span className={styles.topbarNote}>NoteWithAI 管理中心</span>
-        </header>
+        </header>}
         <main id="admin-content" tabIndex={-1} className={styles.content}>{children}</main>
       </div>
     </div>

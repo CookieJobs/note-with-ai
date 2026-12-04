@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { Types } from 'mongoose';
 import NoteDiscoveryBudget from '../models/NoteDiscoveryBudget';
-import NoteDiscoveryRun from '../models/NoteDiscoveryRun';
+import NoteDiscoveryRun, { ProactiveQuestionRun } from '../models/NoteDiscoveryRun';
 import { NoteDiscoveryBudgetService, type CostEstimate } from '../services/noteDiscoveryBudgetService';
 import { NoteDiscoveryWorkerStore } from '../services/noteDiscoveryWorkerStore';
 import { connectNoteDiscoveryTestMongo, noteDiscoveryMongoTestOptions } from './noteDiscoveryTestMongo';
@@ -57,6 +57,23 @@ describe('discovery budget on MongoDB', noteDiscoveryMongoTestOptions, () => {
     assert.equal(ledger?.reservedTotalMicros, 60);
     assert.equal(ledger?.reservations.length, 3);
     assert.equal(new Set(ledger?.reservations.map(({ id }) => id)).size, 3);
+  });
+
+  it('shares monetary caps with proactive questions while retaining a separate task collection', async () => {
+    const existing = await claimedRun();
+    const proactive = await ProactiveQuestionRun.create({
+      userId: existing.user, idempotencyKey: 'local-day', watermark: { changedAt: now },
+      status: 'running', generation: 1, leaseToken: 'proactive-lease', leaseUntil: new Date(now.getTime() + 10_000),
+    });
+    assert.ok(await budget.reserve(existing.id, existing.user, existing.generation, pricedCall));
+    const reservation = await budget.reserve(proactive.id, existing.user, 1, pricedCall, undefined, 'proactive_question');
+    assert.equal(reservation?.operationKind, 'proactive_question');
+    assert.equal(await budget.reserve(proactive.id, existing.user, 1, pricedCall, undefined, 'proactive_question'), null);
+    assert.equal(await budget.reserve(proactive.id, existing.user, 1, pricedCall), null);
+    await budget.settle(reservation!.id, 1, { kind: 'known', inputTokens: 1, outputTokens: 1, costCnyMicros: 2 }, 'response_received');
+    const ledger = await NoteDiscoveryBudget.findById('2026-11-18').lean();
+    assert.equal(ledger?.spentTotalMicros, 2);
+    assert.equal(ledger?.reservedTotalMicros, 20);
   });
 
   it('applies the global cap when different owners reserve concurrently', async () => {

@@ -9,6 +9,7 @@ import ReasonDialog from '../../components/ReasonDialog';
 import { adminFetch, adminPost } from '../../lib/adminApi';
 import { formatDateTime } from '../../lib/presentation';
 import type { AdminIdentity, AdminUser } from '../../lib/contracts';
+import ProactiveQuestionAdminPanel from '../../components/ProactiveQuestionAdminPanel';
 import NoteDiscoveryAccessPanel from './NoteDiscoveryAccessPanel';
 
 export default function UserDetailPage() {
@@ -112,6 +113,7 @@ function UserDetail({ id }: { id: string }) {
         </section>
       </div>
       <NoteDiscoveryAccessPanel userId={id} canWrite={canWrite && !dialogOpen} isActive={user.isActive} />
+      <ProactiveQuestionAdminPanel key={id} account={{ id, isActive: user.isActive }} canManage={canWrite && !dialogOpen} />
       {canWrite && (
         <section className={styles.panel} aria-labelledby="user-status-title">
           <div className={styles.panelHeader}>

@@ -78,6 +78,8 @@ const NoteDiscoverySchema = new mongoose.Schema<DiscoveryRecord>({
 NoteDiscoverySchema.index({ userId: 1, runId: 1, generation: 1, observationFingerprint: 1 }, { unique: true });
 NoteDiscoverySchema.index({ userId: 1, status: 1, createdAt: -1 });
 NoteDiscoverySchema.index({ userId: 1, exposedAt: -1 });
+NoteDiscoverySchema.index({ createdAt: -1, _id: -1 });
+NoteDiscoverySchema.index({ exposedAt: -1 });
 NoteDiscoverySchema.index({ userId: 1, 'evidence.noteId': 1 });
 
 export const NoteDiscovery = (mongoose.models.NoteDiscovery as mongoose.Model<DiscoveryRecord>)

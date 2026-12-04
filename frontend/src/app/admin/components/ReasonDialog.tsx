@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import styles from '../admin.module.scss';
 
@@ -8,14 +8,16 @@ type ReasonDialogProps = {
   onSubmit: (reason: string) => Promise<void>;
   onClose: () => void;
   title?: string;
+  children?: ReactNode;
 };
 
-const focusableSelector = 'textarea, button:not([disabled])';
+const focusableSelector = 'textarea, input:not([disabled]), button:not([disabled])';
 
 export default function ReasonDialog({
   onSubmit,
   onClose,
   title = '填写操作原因',
+  children,
 }: ReasonDialogProps) {
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState(false);
@@ -86,6 +88,7 @@ export default function ReasonDialog({
         aria-labelledby="reason-dialog-title"
       >
         <h3 id="reason-dialog-title">{title}</h3>
+        {children}
         <label>
           原因
           <textarea

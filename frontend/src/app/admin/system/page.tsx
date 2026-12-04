@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import AdminTaskQueue from '../components/AdminTaskQueue';
 import styles from '../admin.module.scss';
 import { adminFetch } from '../lib/adminApi';
 import type { SystemHealth } from '../lib/contracts';
@@ -58,6 +59,15 @@ export default function SystemPage() {
           <button className={styles.secondaryButton} type="button" onClick={() => void load()}>重新加载系统状态</button>
         </div>
       )}
+      <section className={styles.panel} aria-labelledby="background-task-title">
+        <h3 id="background-task-title" className={styles.panelTitle}>后台任务</h3>
+        <dl className={styles.definitionList}>
+          <div><dt>笔记发现和主动提问</dt><dd><a className={styles.textLink} href="/admin/ai/agents">查看共享 Worker、队列和执行记录</a></dd></div>
+          <div><dt>定期灵感</dt><dd>由独立 Worker 处理，已创建的研究任务见下方队列。</dd></div>
+          <div><dt>笔记保存后的 AI 处理</dt><dd>标题、摘要、向量和推荐由应用处理。可在<a className={styles.textLink} href="/admin/ai">用量与异常</a>查看已记录的失败，当前没有跨进程队列视图。</dd></div>
+        </dl>
+        <AdminTaskQueue agent="inspiration" />
+      </section>
       {data && (
         <>
           <div className={styles.detailGrid}>

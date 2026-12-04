@@ -45,7 +45,7 @@ export interface IChat {
   messages: IMessage[];
   relatedNotes?: IRelatedNote[];
   sourceNoteId?: string;
-  sourceMode?: 'single_note' | 'multi_note_discovery';
+  sourceMode?: 'single_note' | 'multi_note_discovery' | 'proactive_question';
   discoveryId?: string;
   selectedSourceIds?: string[];
   createdAt?: string;

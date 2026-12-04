@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type R
 import { Moon, Sun, Monitor, X, Palette, UserRound, Sparkles } from 'lucide-react';
 import type { WorkspacePreferences } from './useWorkspacePreferences';
 import { useWorkspace, type WorkspaceSettingsTab } from './WorkspaceContext';
+import ProactiveQuestionSettings from './ProactiveQuestionSettings';
 import ScheduledDiscoverySettings from '../../app/inspiration/components/ScheduledDiscoverySettings';
 import styles from './Workspace.module.scss';
 
@@ -40,7 +41,7 @@ export default function WorkspaceSettings({ open, initialTab = 'appearance', onC
           {storageError && <p role="status" className={styles.error}>当前浏览器无法保存偏好，本次选择仍然有效。</p>}
         </>}
         {tab === 'inspiration' && <><h3>灵感</h3>{workspace?.inspirationSettings && <ScheduledDiscoverySettings controller={workspace.inspirationSettings} />}</>}
-        {tab === 'account' && <><h3>账户</h3><p className={styles.muted}>管理你的资料和登录安全。</p><div className={styles.settingRow}><div><strong>{workspace?.user?.username || '我的账户'}</strong><p>{workspace?.user?.email}</p></div><button className={styles.button} type="button" onClick={() => workspace?.openAccountDialog?.('profile')}>编辑资料</button></div><div className={styles.settingRow}><div><strong>密码</strong><p>修改密码后需要重新登录。</p></div><button className={styles.button} type="button" onClick={() => workspace?.openAccountDialog?.('password')}>修改密码</button></div></>}
+        {tab === 'account' && <><h3>账户</h3>{open && <ProactiveQuestionSettings key={workspace?.user?.id} />}<p className={styles.muted}>管理你的资料和登录安全。</p><div className={styles.settingRow}><div><strong>{workspace?.user?.username || '我的账户'}</strong><p>{workspace?.user?.email}</p></div><button className={styles.button} type="button" onClick={() => workspace?.openAccountDialog?.('profile')}>编辑资料</button></div><div className={styles.settingRow}><div><strong>密码</strong><p>修改密码后需要重新登录。</p></div><button className={styles.button} type="button" onClick={() => workspace?.openAccountDialog?.('password')}>修改密码</button></div></>}
       </section>
     </div>
   </dialog>;

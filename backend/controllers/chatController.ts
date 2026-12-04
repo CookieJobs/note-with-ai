@@ -47,7 +47,7 @@ export const streamChat = async (req: Request, res: Response): Promise<void> => 
   const user = await UserValidator.authenticateUser(req);
   const userId = user._id.toString();
 
-  const { messages, sessionId, title, sourceNoteId, requestId, retryOfRequestId } = req.body;
+  const { messages, sessionId, title, sourceNoteId, requestId, retryOfRequestId, questionId } = req.body;
   logger.info('🟢 收到聊天请求 (流式):', messages?.length, '条消息, sessionId:', sessionId, 'userId:', userId);
 
   let clientClosed = false;
@@ -84,6 +84,7 @@ export const streamChat = async (req: Request, res: Response): Promise<void> => 
       sourceNoteId,
       requestId,
       retryOfRequestId,
+      questionId,
       onChunk: (chunk) => {
         if (!isWritable()) return false;
         safeWrite(`data: ${JSON.stringify({ chunk })}\n\n`);
@@ -112,7 +113,8 @@ export const streamChat = async (req: Request, res: Response): Promise<void> => 
       return;
     }
 
-    logger.error('❌ 聊天接口流式错误:', error);
+    if (questionId) logger.warn('主动提问首答失败', { code: error instanceof AppError ? error.details?.code : 'PROACTIVE_ANSWER_FAILED' });
+    else logger.error('❌ 聊天接口流式错误:', error);
 
     if (!res.headersSent) {
       if (error instanceof Error && (error as any).statusCode) {
@@ -126,7 +128,7 @@ export const streamChat = async (req: Request, res: Response): Promise<void> => 
 
     if (isWritable()) {
       const message = error instanceof AppError && error.isOperational ? error.message : 'AI 服务暂时不可用，请稍后重试';
-      safeWrite(`data: ${JSON.stringify({ error: message, ...(error instanceof AppError ? { code: error.details?.code, ...(error.details?.retryEligible === true ? { retryEligible: true, requestId: error.details.requestId } : {}) } : {}) })}\n\n`);
+      safeWrite(`data: ${JSON.stringify({ error: message, ...(error instanceof AppError ? { code: error.details?.code, sessionId: error.details?.sessionId, ...(error.details?.retryEligible === true ? { retryEligible: true, requestId: error.details.requestId } : {}) } : {}) })}\n\n`);
       res.end();
     }
   }

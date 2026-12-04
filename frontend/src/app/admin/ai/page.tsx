@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import styles from '../admin.module.scss';
+import ai from './ai.module.scss';
 import ReasonDialog from '../components/ReasonDialog';
-import NoteDiscoveryEnvironmentPanel from './NoteDiscoveryEnvironmentPanel';
 import { adminFetch, adminPost } from '../lib/adminApi';
 import { formatDateTime, operationLabel, retryStatusLabels } from '../lib/presentation';
 import type {
@@ -21,6 +21,7 @@ type RetryResult = { retryStatus: 'saved' | 'failed' | 'stale' };
 type UsageSnapshot = { usage: AiUsage; range: UsageRange };
 
 const emptyPagination: Pagination = { page: 1, limit: 20, total: 0, hasNext: false };
+const integer = new Intl.NumberFormat('zh-CN');
 
 const percentage = (numerator: number, denominator: number): string => (
   denominator === 0 ? '数据积累中' : `${Math.round((numerator / denominator) * 100)}%`
@@ -28,9 +29,9 @@ const percentage = (numerator: number, denominator: number): string => (
 
 const groupTokens = (group: UsageGroup): string => {
   if (group.inputTokens === null) return '数据积累中';
-  if (group.operation === 'embedding') return String(group.inputTokens);
+  if (group.operation === 'embedding') return integer.format(group.inputTokens);
   if (group.outputTokens === null) return '数据积累中';
-  return String(group.inputTokens + group.outputTokens);
+  return integer.format(group.inputTokens + group.outputTokens);
 };
 
 const groupCost = (group: UsageGroup): string => (
@@ -137,39 +138,19 @@ export default function AiPage() {
   }
 
   return (
-    <section>
-      <header className={styles.pageHeader}>
-        <div>
-          <h2>AI 使用与异常</h2>
-          <p className={styles.pageDescription}>查看调用用量与数据覆盖情况，跟进笔记 AI 处理失败记录。</p>
-        </div>
-      </header>
-
-      <NoteDiscoveryEnvironmentPanel canManage={admin?.role === 'owner'} />
-
-      <section aria-labelledby="ai-identity-title">
-        <h3 id="ai-identity-title" className={styles.visuallyHidden}>重试权限</h3>
-        {identityLoading && <p>正在确认重试权限…</p>}
-        {identityError && (
+    <div className={ai.workspace}>
+      <section id="ai-usage" className={`${styles.panel} ${ai.section} ${ai.panel}`} aria-labelledby="ai-usage-title">
+        <div className={ai.sectionHeading}>
           <div>
-            <p role="alert" aria-label="管理员身份错误" className={styles.error}>{identityError}</p>
-            <button type="button" onClick={() => void loadIdentity()}>重新确认重试权限</button>
-          </div>
-        )}
-      </section>
-
-      <section className={styles.panel} aria-labelledby="ai-usage-title">
-        <div className={styles.panelHeader}>
-          <div>
-            <h3 id="ai-usage-title" className={styles.panelTitle}>AI 用量</h3>
+            <h2 id="ai-usage-title">模型用量</h2>
             <p className={styles.panelDescription}>
               {usage ? `当前显示${usageRangeLabel}数据。` : `待加载${rangeLabel(range)}数据。`}
               按服务商与操作汇总；Token 和成本仅包含已采集数据。
             </p>
           </div>
-          <div className={styles.headerActions} aria-label="AI 用量时间范围">
-            <button className={range === '7d' ? styles.primaryButton : styles.secondaryButton} type="button" aria-pressed={range === '7d'} onClick={() => setRange('7d')}>7 天</button>
-            <button className={range === '30d' ? styles.primaryButton : styles.secondaryButton} type="button" aria-pressed={range === '30d'} onClick={() => setRange('30d')}>30 天</button>
+          <div className={`${styles.rangeControl} ${ai.segmented}`} role="group" aria-label="AI 用量时间范围">
+            <button type="button" aria-pressed={range === '7d'} onClick={() => setRange('7d')}>7 天</button>
+            <button type="button" aria-pressed={range === '30d'} onClick={() => setRange('30d')}>30 天</button>
           </div>
         </div>
         {usageLoading && <p>{`正在加载${rangeLabel(range)}数据${usage ? `，当前仍显示${usageRangeLabel}数据` : ''}…`}</p>}
@@ -184,24 +165,22 @@ export default function AiPage() {
         {!usageLoading && !usageError && usage?.groups.length === 0 && <div className={styles.emptyState}><h3>暂无 AI 用量</h3><p>当前时间范围尚无调用记录，可切换时间范围查看。</p></div>}
         {usage && usage.groups.length > 0 && (
           <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>服务商</th><th>操作</th><th className={styles.numeric}>调用次数</th><th className={styles.numeric}>成功率</th>
-                  <th className={styles.numeric}>已知 Token</th><th className={styles.numeric}>Token 覆盖率</th><th className={styles.numeric}>估算成本</th><th className={styles.numeric}>成本覆盖率</th>
+            <table role="table" aria-label="模型用量" className={`${styles.table} ${ai.stackedTable} ${ai.usageTable}`}>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader">服务商</th><th role="columnheader">操作</th><th role="columnheader" className={styles.numeric}>调用次数</th><th role="columnheader" className={styles.numeric}>成功率</th>
+                  <th role="columnheader" className={styles.numeric}>已知 Token</th><th role="columnheader" className={styles.numeric}>估算成本</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {usage.groups.map((group) => (
-                  <tr key={`${group.provider}-${group.operation}`}>
-                    <td>{group.provider}</td>
-                    <td>{operationLabel(group.operation)}</td>
-                    <td className={styles.numeric}>{group.calls}</td>
-                    <td className={styles.numeric}>{percentage(group.succeeded, group.calls)}</td>
-                    <td className={styles.numeric}>{groupTokens(group)}</td>
-                    <td className={styles.numeric}>{percentage(group.knownTokenCalls, group.succeeded)}</td>
-                    <td className={styles.numeric}>{groupCost(group)}</td>
-                    <td className={styles.numeric}>{percentage(group.costKnownCalls, group.succeeded)}</td>
+                  <tr role="row" key={`${group.provider}-${group.operation}`}>
+                    <td role="cell" className={ai.usageProvider}>{group.provider}</td>
+                    <td role="cell" className={ai.usageOperation}>{operationLabel(group.operation)}</td>
+                    <td role="cell" className={styles.numeric}><span className={ai.mobileLabel} aria-hidden="true">调用次数</span>{integer.format(group.calls)}</td>
+                    <td role="cell" className={styles.numeric}><span className={ai.mobileLabel} aria-hidden="true">成功率</span>{percentage(group.succeeded, group.calls)}</td>
+                    <td role="cell" className={styles.numeric}><span className={ai.mobileLabel} aria-hidden="true">已知 Token</span>{groupTokens(group)}<span className={ai.coverage}>覆盖 {percentage(group.knownTokenCalls, group.succeeded)}</span></td>
+                    <td role="cell" className={styles.numeric}><span className={ai.mobileLabel} aria-hidden="true">估算成本</span>{groupCost(group)}<span className={ai.coverage}>覆盖 {percentage(group.costKnownCalls, group.succeeded)}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -210,16 +189,21 @@ export default function AiPage() {
         )}
       </section>
 
-      <section className={styles.panel} aria-labelledby="ai-failures-title">
-        <div className={styles.panelHeader}>
+      <section id="ai-failures" className={`${styles.panel} ${ai.section} ${ai.panel}`} aria-labelledby="ai-failures-title">
+        <div className={ai.sectionHeading}>
           <div>
-            <h3 id="ai-failures-title" className={styles.panelTitle}>AI 处理失败</h3>
+            <h2 id="ai-failures-title">AI 处理失败</h2>
             <p className={styles.panelDescription}>重试前会校验笔记版本，操作需要填写原因。</p>
           </div>
-          <span className={`${styles.statusBadge} ${failures.pagination.total > 0 ? styles.statusWarning : styles.statusNeutral}`}>
+          {(!failuresLoading && !failuresError || failures.pagination.total > 0) && <span className={`${styles.statusBadge} ${failures.pagination.total > 0 ? styles.statusWarning : styles.statusNeutral}`}>
             {failures.pagination.total} 条记录
-          </span>
+          </span>}
         </div>
+        {identityLoading && <p className={styles.muted}>正在确认重试权限…</p>}
+        {identityError && <div className={ai.inlineNotice}>
+          <p role="alert" aria-label="管理员身份错误" className={styles.error}>{identityError}</p>
+          <button type="button" onClick={() => void loadIdentity()}>重新确认重试权限</button>
+        </div>}
         {failuresLoading && <p>加载失败任务中…</p>}
         {failuresError && (
           <div>
@@ -229,20 +213,21 @@ export default function AiPage() {
         )}
         {retryResult && <p role="status" className={styles.notice}>{retryResult}</p>}
         {!failuresLoading && !failuresError && failures.items.length === 0 && <div className={styles.emptyState}><h3>暂无失败任务</h3><p>当前没有需要跟进的 AI 处理失败记录。</p></div>}
-        <ul className={styles.list}>
+        <ul className={ai.failedList}>
           {failures.items.map((item) => (
             <li key={`${item.noteId}-${item.artifact}`}>
-              <div>
-                <div className={styles.toolbar}>
+              <div className={ai.failedItem}>
+                <div className={ai.failureHeading}>
                   <strong>{operationLabel(item.artifact)}</strong>
-                  <span className={`${styles.statusBadge} ${styles.statusDanger}`}>处理失败</span>
+                  <span className={`${styles.statusBadge} ${styles.statusDanger}`}>{item.errorCode ?? '未知错误'}</span>
                 </div>
-                <p className={styles.metadata}>笔记 <span className={styles.mono}>{item.noteId}</span></p>
-                <p className={`${styles.metadata} ${styles.muted}`}>
-                  用户 {item.userId} · 当前版本 {item.currentRevision} · 尝试版本 {item.sourceRevision}
-                </p>
-                <p className={`${styles.metadata} ${styles.muted}`}>最近尝试：{formatDateTime(item.attemptedAt)}</p>
-                <p className={`${styles.metadata} ${styles.mono}`}>{item.errorCode ?? '未知错误'}</p>
+                <dl className={ai.failureDetails}>
+                  <div><dt>笔记</dt><dd className={styles.mono}>{item.noteId}</dd></div>
+                  <div><dt>用户</dt><dd className={styles.mono}>{item.userId}</dd></div>
+                  <div><dt>最近尝试</dt><dd>{formatDateTime(item.attemptedAt)}</dd></div>
+                  <div><dt>当前版本</dt><dd>{item.currentRevision}</dd></div>
+                  <div><dt>尝试版本</dt><dd>{item.sourceRevision}</dd></div>
+                </dl>
               </div>
               {canRetry && (
                 <button className={styles.secondaryButton} type="button" onClick={() => setSelected(item)}>安全重试</button>
@@ -250,7 +235,7 @@ export default function AiPage() {
             </li>
           ))}
         </ul>
-        <div className={styles.pagination} aria-label="失败任务分页">
+        {(failures.pagination.page > 1 || failures.pagination.hasNext) && <div className={styles.pagination} aria-label="失败任务分页">
           <span>第 {failures.pagination.page} 页</span>
           <button
             className={styles.secondaryButton}
@@ -266,7 +251,7 @@ export default function AiPage() {
             disabled={!failures.pagination.hasNext || failuresLoading}
             onClick={() => setFailurePage(failures.pagination.page + 1)}
           >下一页</button>
-        </div>
+        </div>}
       </section>
 
       {selected && (
@@ -276,6 +261,6 @@ export default function AiPage() {
           onSubmit={retry}
         />
       )}
-    </section>
+    </div>
   );
 }
