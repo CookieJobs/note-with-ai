@@ -124,6 +124,8 @@ export const deleteChatSessionRemote = async (sessionId: string): Promise<void> 
     method: 'DELETE',
   });
 
+  // A previous attempt may have removed this history before its response was lost.
+  if (response.status === 404) return;
   if (!response.ok) {
     const error = await response.json().catch(() => undefined);
     console.error('❌ 删除聊天记录失败:', error);

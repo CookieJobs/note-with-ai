@@ -1,6 +1,6 @@
 /*
 Input: 用户身份、聊天历史、单篇及发现会话绑定、来源往返上下文及流式回复
-Output: 接续笔记发现会话、聊天旁来源预览及返回时恢复对话与草稿
+Output: 接续笔记发现会话、聊天旁来源预览、草稿恢复与聊天历史删除
 Pos: frontend/src/app/chat 页面入口
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -40,8 +40,7 @@ function ChatPageContent() {
   const router = useRouter();
   const [input, setInput] = useState('');
   const inputRef = useRef(input);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [sessionToDelete, setSessionToDelete] = useState<string>('');
+  const [pendingDelete, setPendingDelete] = useState<{ owner: string; ids: string[]; total: number } | null>(null);
   const [legacyCareOwner, setLegacyCareOwner] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isRelatedNotesOpen, setIsRelatedNotesOpen] = useState(false);
@@ -54,6 +53,7 @@ function ChatPageContent() {
   }, [isRelatedNotesModal]);
 
   const { user, isClient } = useAuthGuard();
+  const deletion = pendingDelete?.owner === user?.id ? pendingDelete : null;
   const interactionLock = useRef<object | null>(null);
   useEffect(() => { interactionLock.current = null; setStartingCare(false); }, [user?.id]);
   const chatScrollRef = useRef<HTMLDivElement>(null);
@@ -77,7 +77,7 @@ function ChatPageContent() {
     setCurrentSessionId,
     currentSession,
     startNewSession: startNewSessionHook,
-    deleteSession: deleteSessionHook,
+    deleteSessions,
     updateSessionMessages: updateSessionMessagesHook,
     addCareMessage
   } = useChatSession(user?.id);
@@ -242,39 +242,42 @@ function ChatPageContent() {
     }
   };
 
-  // 处理删除按钮点击
+  const requestDelete = (ids: string[]) => {
+    if (user?.id && ids.length) setPendingDelete({ owner: user.id, ids, total: ids.length });
+  };
+
   const handleDeleteClick = (e: React.MouseEvent, sessionId: string) => {
-    e.stopPropagation(); // 阻止事件冒泡，避免触发会话选择
-    setSessionToDelete(sessionId);
-    setShowDeleteConfirm(true);
+    e.stopPropagation();
+    requestDelete([sessionId]);
   };
 
-  // 确认删除
   const confirmDelete = async () => {
-    if (sessionToDelete) {
-      if (streamBusy && sessionToDelete === activeSessionId) {
-        toast('AI 正在回复，完成后再删除当前对话');
-        throw new Error('AI 正在回复，完成后再删除这段对话');
-      }
-      await deleteSessionHook(sessionToDelete);
-      if (sessionToDelete === explicitSessionId) {
-        leaveExplicitSession();
-        setSourceReturn(null);
-        setEntryError('');
-      }
-      setShowDeleteConfirm(false);
-      setSessionToDelete('');
+    if (!deletion) return;
+    if (streamBusy && activeSessionId && deletion.ids.includes(activeSessionId)) {
+      throw new Error('AI 正在回复，完成后再删除这段对话');
     }
-  };
+    if (startingCare || (interactionLock.current && !streamBusy)) {
+      throw new Error('对话正在保存，请稍后重试');
+    }
+    const result = await deleteSessions(deletion.ids);
+    if (!result) return;
 
-  // 取消删除
-  const cancelDelete = () => {
-    setShowDeleteConfirm(false);
-    setSessionToDelete('');
+    if (result.deleted.includes(explicitSessionId)) {
+      leaveExplicitSession();
+      setSourceReturn(null);
+      setEntryError('');
+    }
+    if (result.failed.length) {
+      setPendingDelete({ ...deletion, ids: result.failed });
+      if (deletion.total === 1) throw new Error('删除失败，请稍后重试');
+      throw new Error(`已删除 ${deletion.total - result.failed.length} 段，${result.failed.length} 段删除失败。可重试失败项。`);
+    }
+    setPendingDelete(null);
+    if (deletion.total > 1) toast(`已删除 ${deletion.total} 段对话`);
   };
 
   const handleSend = async (retryOfRequestId?: string, retryInput?: string) => {
-    if (!user?.id || startingCare || interactionLock.current) return;
+    if (!user?.id || deletion || startingCare || interactionLock.current) return;
     if (entryError || (explicitSessionId && explicitSessionHandled.current !== explicitSessionId)) {
       toast('请先选择有效对话或开启新对话；你的草稿已保留。');
       return;
@@ -328,12 +331,13 @@ function ChatPageContent() {
     }
   };
   
-  const navigationHandlers = useRef({ selectSession, startNewSession, handleDeleteClick });
-  navigationHandlers.current = { selectSession, startNewSession, handleDeleteClick };
+  const navigationHandlers = useRef({ selectSession, startNewSession, handleDeleteClick, requestDelete });
+  navigationHandlers.current = { selectSession, startNewSession, handleDeleteClick, requestDelete };
   const stableNavigation = useMemo(() => ({
     onSessionSelect: (id: string) => navigationHandlers.current.selectSession(id),
     onNewSession: () => navigationHandlers.current.startNewSession(),
     onDeleteSession: (event: React.MouseEvent, id: string) => navigationHandlers.current.handleDeleteClick(event, id),
+    onDeleteSessions: (ids: string[]) => navigationHandlers.current.requestDelete(ids),
   }), []);
   const chatNavigation = useMemo(() => ({
     sessions: nonEmptySessions, currentSessionId, isClient, ...stableNavigation,
@@ -406,6 +410,7 @@ function ChatPageContent() {
       
       <div className={styles.bodyWrapper}>
         {!workspace && <ChatHistoryPanel
+          key={user?.id}
           sessions={nonEmptySessions}
           currentSessionId={currentSessionId}
           isClient={isClient}
@@ -414,6 +419,7 @@ function ChatPageContent() {
           onSessionSelect={selectSession}
           onNewSession={startNewSession}
           onDeleteSession={handleDeleteClick}
+          onDeleteSessions={requestDelete}
         />}
 
         <div className={styles.mainCenter} ref={mainCenterRef}>
@@ -491,9 +497,12 @@ function ChatPageContent() {
       )}
 
       <DeleteConfirmModal
-        show={showDeleteConfirm}
+        key={user?.id}
+        show={!!deletion}
+        count={deletion?.ids.length}
+        batch={(deletion?.total ?? 0) > 1}
         onConfirm={confirmDelete}
-        onCancel={cancelDelete}
+        onCancel={() => setPendingDelete(null)}
       />
     </div>
   );

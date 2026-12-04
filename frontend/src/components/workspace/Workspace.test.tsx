@@ -16,7 +16,7 @@ vi.mock('../../hooks/useInspirationSettings', () => ({ useInspirationSettings: (
 vi.mock('../../services/userService', () => ({ updateProfile: profileSave, changePassword: vi.fn() }));
 
 const selectChat = vi.fn(), newChat = vi.fn();
-const chatNavigation: WorkspaceChatNavigation = { sessions: [{ id: 'c1', title: '一段真实历史', messages: [{ role: 'user', content: '问题' }] }], currentSessionId: 'c1', isClient: true, onSessionSelect: selectChat, onNewSession: newChat, onDeleteSession: vi.fn() };
+const chatNavigation: WorkspaceChatNavigation = { sessions: [{ id: 'c1', title: '一段真实历史', messages: [{ role: 'user', content: '问题' }] }], currentSessionId: 'c1', isClient: true, onSessionSelect: selectChat, onNewSession: newChat, onDeleteSession: vi.fn(), onDeleteSessions: vi.fn() };
 let workspaceValue: WorkspaceContextValue | null = null;
 function WorkspaceProbe() {
   const workspace = useWorkspace(); workspaceValue = workspace;

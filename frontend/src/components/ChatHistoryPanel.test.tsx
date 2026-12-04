@@ -16,9 +16,28 @@ const props = {
   onSessionSelect: vi.fn(),
   onNewSession: vi.fn(),
   onDeleteSession: vi.fn(),
+  onDeleteSessions: vi.fn(),
 };
 
 describe('chat history workspace', () => {
+  it('selects only the current search results and keeps that selection when the search changes', () => {
+    const select = vi.fn();
+    const remove = vi.fn();
+    render(<ChatHistoryPanel {...props} embedded onSessionSelect={select} onDeleteSessions={remove} />);
+    fireEvent.click(screen.getByRole('button', { name: '批量管理' }));
+    expect(screen.getByRole('button', { name: '删除所选' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '产品' } });
+    fireEvent.click(screen.getByRole('button', { name: '全选结果' }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    expect(screen.getByRole('checkbox', { name: '产品设计复盘' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '膝盖健康咨询' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '删除所选' }));
+    expect(remove).toHaveBeenCalledWith(['two']);
+    expect(select).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
+    expect(screen.getByRole('button', { name: '产品设计复盘' })).toBeInTheDocument();
+  });
+
   it('embeds real search and history without a second new-chat or close toolbar', () => {
     render(<ChatHistoryPanel {...props} embedded />);
     expect(screen.queryByRole('button', { name: '开启新对话' })).not.toBeInTheDocument();

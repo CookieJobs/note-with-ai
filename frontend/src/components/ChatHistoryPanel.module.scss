@@ -20,7 +20,8 @@
 button.newChat,
 button.iconButton,
 button.selectSession,
-button.deleteButton {
+button.deleteButton,
+button.batchButton {
   border: none;
   background: transparent;
   color: inherit;
@@ -92,6 +93,66 @@ button.iconButton {
     margin: 0;
     font-size: inherit;
     font-weight: 500;
+  }
+}
+.headingActions,
+.batchSelection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+button.batchButton {
+  min-height: 32px;
+  padding: 4px 7px;
+  font-size: 12px;
+  white-space: nowrap;
+  &:hover:not(:disabled) {
+    background: var(--workspace-hover, rgba(13, 13, 13, .045));
+  }
+  &:disabled {
+    opacity: .5;
+    cursor: default;
+  }
+}
+.batchToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 4px;
+  margin: 0 12px 6px;
+  padding: 2px 6px;
+  border-block: 1px solid var(--workspace-line, rgba(13, 13, 13, .09));
+  color: var(--workspace-muted, #6f6f6f);
+  font-size: 12px;
+}
+button.batchDelete {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ws-danger, #b3261e);
+}
+.batchSession {
+  min-height: 40px;
+  gap: 8px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-size: 13px;
+  input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--workspace-accent, #266fe1);
+    &:focus-visible {
+      outline: 2px solid var(--workspace-accent, #266fe1);
+      outline-offset: 2px;
+    }
+  }
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 .list {
@@ -228,3 +289,4 @@ button.deleteButton {
   }
 }
 .embedded .listHeading { padding: 0 8px 10px; }
+.embedded .batchToolbar { margin-inline: 0; }

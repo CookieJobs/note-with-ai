@@ -1,6 +1,6 @@
 /*
-Input: 异步删除操作与取消回调
-Output: 等待确认、禁重入及失败重试的删除弹窗
+Input: 待删除的对话数量、异步删除与取消回调
+Output: 支持单条和批量确认、禁重入及失败重试的删除弹窗
 Pos: 前端 模块
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -12,12 +12,16 @@ import { usePanelDismiss } from '../hooks/usePanelDismiss';
 
 interface DeleteConfirmModalProps {
   show: boolean;
+  count?: number;
+  batch?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
 
 const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   show,
+  count = 1,
+  batch = count > 1,
   onConfirm,
   onCancel,
 }) => {
@@ -49,8 +53,8 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
         aria-labelledby="delete-chat-title"
         className={styles.confirmDialog}
       >
-        <h3 id="delete-chat-title">确认删除会话</h3>
-        <p>您确定要删除此会话吗？此操作不可撤销。</p>
+        <h3 id="delete-chat-title">{batch ? '确认批量删除' : '确认删除会话'}</h3>
+        <p>{batch ? `确定删除这 ${count} 段对话吗？` : '您确定要删除此会话吗？'}此操作不可撤销。</p>
         {error && <p role="alert">{error}</p>}
         <div className={styles.confirmButtons}>
           <button className={styles.confirmCancel} disabled={busy} onClick={cancel}>取消</button>

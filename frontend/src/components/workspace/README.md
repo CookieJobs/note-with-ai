@@ -16,7 +16,7 @@
 
 [useWorkspaceRecentNotes](useWorkspaceRecentNotes.ts) 仅维护最近五条链接投影。冷进入个人页且没有当前账户可信投影时，从现有 `/api/notes` 读取首屏；不加载 `useNotes`/Tiptap、不填充 React Query 笔记缓存。笔记页成功登记（含确认空库）优先于迟到读取，未加载/失败不冒充空库；成功投影同账户跨路由复用、不轮询，失败可重试。账户、路由或卸载废弃旧请求。
 
-笔记和灵感页的主导航上方省去新建笔记入口，笔记页从主内容区新建。AI 对话页在主导航下方的对话历史区顶部提供「新建对话」，桌面折叠时保留加号按钮。聊天侧栏消费页面登记的真实历史与操作，不另建会话 hook；长历史列表保留内部滚动，桌面折叠与窄窗抽屉分别处理。定期灵感设置由外壳唯一 controller 拥有，页面与设置共用服务端确认值，详见[灵感模块](../../app/inspiration/README.md)。
+笔记和灵感页的主导航上方省去新建笔记入口，笔记页从主内容区新建。AI 对话页在主导航下方的对话历史区顶部提供「新建对话」，桌面折叠时保留加号按钮。聊天侧栏使用页面登记的历史、选择和删除操作，并在列表标题旁提供批量管理图标。长历史列表保留内部滚动，桌面折叠与窄窗抽屉分别处理。定期灵感设置由外壳唯一 controller 拥有，页面与设置共用服务端确认值，详见[灵感模块](../../app/inspiration/README.md)。
 
 [useWorkspacePreferences](useWorkspacePreferences.ts) 校验并恢复本机主题、字号、动效和侧栏偏好。[Workspace.module.scss](Workspace.module.scss) 将 tokens 和旧变量桥接限制在根容器及工作区弹层，不给 html/body 设置全局深色。实色按钮使用 `button.类名` 抵抗 Tailwind reset，默认、悬停、禁用和深浅主题均需浏览器检查。
 

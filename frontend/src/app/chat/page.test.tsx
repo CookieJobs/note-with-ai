@@ -304,6 +304,41 @@ describe('chat page entry', () => {
     expect(screen.getByText('A的新问题')).toBeInTheDocument();
   });
 
+  it('deletes selected chats together and only retries the failed chats', async () => {
+    searchParams.value = 'session=history-1';
+    const second = { ...history, id: 'history-2', title: '对话B' };
+    const third = { ...history, id: 'history-3', title: '对话C' };
+    const attempts: string[] = [];
+    let failSecond = true;
+    authFetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (options?.method !== 'DELETE') return sessionsResponse([history, second, third]);
+      attempts.push(url);
+      return { ok: !(url.endsWith('/history-2') && failSecond), json: async () => ({}) };
+    });
+    render(<ChatPage />);
+    await loadServerHistory();
+
+    fireEvent.click(screen.getByRole('button', { name: '批量管理' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '上次的对话' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '对话B' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除所选' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('删除这 2 段对话');
+    expect(attempts).toEqual([]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认删除' })); });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('已删除 1 段，1 段删除失败');
+    expect(screen.queryByRole('checkbox', { name: '上次的对话', hidden: true })).not.toBeInTheDocument();
+    expect(searchParams.value).toBe('');
+
+    failSecond = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认删除' })); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '对话B' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '对话C' })).not.toBeChecked();
+    expect(attempts).toEqual(['/api/chat/history-1', '/api/chat/history-2', '/api/chat/history-2']);
+    expect(JSON.parse(localStorage.getItem('chat_sessions_user-1') || '[]').map((session: IChat) => session.id)).toEqual(['history-3']);
+  });
+
   it('retains real history and confirmation after a failed deletion, then retries', async () => {
     localStorage.setItem('chat_sessions_user-1', JSON.stringify([history]));
     authFetch.mockImplementation(async (_url: string, options?: RequestInit) => options?.method === 'DELETE' ? { ok: false, json: async () => ({}) } : sessionsResponse([history]));

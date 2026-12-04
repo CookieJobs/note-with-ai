@@ -10,7 +10,7 @@
 
 [ChatInputArea](ChatInputArea.tsx) 支持普通起始页和笔记提问情境，来源错误用可访问的内联提示。[NoteDiscoveryPanel](NoteDiscoveryPanel.tsx) 在起始页显示短卡，打开后使用主内容区阅读依据、编辑草稿和继续探索。返回时保留原输入和焦点。`CareAssistantPanel` 兼容真实开场、原文和来源，无来源时不暗示已读取笔记。旧 `relatedNotes` 是讨论线索，不冒充回答依据。
 
-[ReferenceNote](ReferenceNote.tsx) 供笔记/聊天关联区共用，标题完整换行，摘要与日期分开显示。`ChatRelatedNotesPanel` 用于发现其他记录；绑定笔记去重和可见性由聊天页负责。`ChatHistoryPanel` embedded 模式复用真实搜索、选择和删除，隐藏重复工具栏；流式等待/错误与删除确认由页面或工作区控制。
+[ReferenceNote](ReferenceNote.tsx) 供笔记/聊天关联区共用，标题完整换行，摘要与日期分开显示。`ChatRelatedNotesPanel` 用于发现其他记录；绑定笔记去重和可见性由聊天页负责。`ChatHistoryPanel` embedded 模式复用真实搜索、选择及批量管理，隐藏重复工具栏；`DeleteConfirmModal` 显示待删除数量和重试反馈。
 
 [ChatNotePreview](ChatNotePreview.tsx) 是聊天内的轻量只读原文面板，复用独立来源读取 hook 和按需加载的富文本 viewer，保留无标题、格式与软换行。不提供编辑、关联推荐或新建讨论；阅读完整笔记和关闭是两个常规操作。桌面替换相关栏，窄屏抽屉及焦点由聊天页负责；只有用户主动进入完整笔记页才保存往返上下文。组件读取失败可以重试，过期响应与账号切换沿用来源 hook 的隔离。
 

@@ -1,6 +1,6 @@
 /*
 Input: 普通页面、真实账户、最近笔记和未读灵感数
-Output: 持续挂载的侧栏工作区、上下文设置及编辑保护弹窗
+Output: 侧栏工作区、聊天历史与批量操作、上下文设置及编辑保护弹窗
 Pos: frontend/src/components/workspace
 Note: 修改时同步本目录 README。
 */
@@ -201,6 +201,7 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
             <div className={`${styles.chatHistory} ${styles.expandedLabel}`}>
               {chatNavigation ? (
                 <ChatHistoryPanel
+                  key={user?.id}
                   embedded
                   {...chatNavigation}
                   onSessionSelect={id => { chatNavigation.onSessionSelect(id); setDrawerOpen(false); }}

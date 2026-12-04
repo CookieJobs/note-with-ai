@@ -25,7 +25,7 @@ interface UseChatSessionReturn {
   setCurrentSessionId: React.Dispatch<React.SetStateAction<string>>;
   loadSessionsFromDB: (userId: string, localSessions: IChat[]) => Promise<IChat[] | undefined>;
   startNewSession: (userId: string) => Promise<IChat>;
-  deleteSession: (sessionId: string) => Promise<void>;
+  deleteSessions: (sessionIds: string[]) => Promise<{ deleted: string[]; failed: string[] } | undefined>;
   updateSessionMessages: (sessionId: string, newMessages: IMessage[], userId?: string) => void;
   saveSessionToDB: (userId: string, session: IChat) => Promise<string>;
   addCareMessage: (text: string, introData?: CareIntro) => Promise<void>;
@@ -39,12 +39,12 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
   const [currentSessionId, setCurrentSessionId] = useState<string>('');
   const currentSessionIdRef = useRef(currentSessionId);
   const sessionsRef = useRef<IChat[]>([]);
-  const historyOwner = useRef({ userId });
+  const historyOwner = useRef({ userId, deletedSessionIds: new Set<string>() });
   const historyRequest = useRef<object | null>(null);
   const historyBusy = useRef(false);
   const active = useRef(true);
   if (historyOwner.current.userId !== userId) {
-    historyOwner.current = { userId };
+    historyOwner.current = { userId, deletedSessionIds: new Set<string>() };
     historyRequest.current = null;
     historyBusy.current = false;
   }
@@ -92,38 +92,38 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
     }
   };
 
-  const removeSessionLocally = (sessionId: string) => {
-    const updated = sessionsRef.current.filter((s) => s.id !== sessionId);
-
-    setSessions(updated);
-
-    if (userId) {
-      persistChatSessions(userId, updated);
-    }
-
-    if (sessionId === currentSessionIdRef.current) {
-      if (updated.length > 0) {
-        setCurrentSessionId(updated[0].id || updated[0]._id || '');
-      } else {
-        setCurrentSessionId('');
+  const deleteSessions: UseChatSessionReturn['deleteSessions'] = async (sessionIds) => {
+    const owner = historyOwner.current;
+    const isCurrent = () => active.current && historyOwner.current === owner;
+    const deleted: string[] = [];
+    const failed: string[] = [];
+    for (const sessionId of new Set(sessionIds)) {
+      if (!isCurrent()) return undefined;
+      try {
+        if (!sessionId.startsWith('local_')) await deleteChatSessionRemote(sessionId);
+        deleted.push(sessionId);
+      } catch {
+        failed.push(sessionId);
       }
     }
-  };
+    if (!isCurrent()) return undefined;
 
-  const deleteSession = async (sessionId: string) => {
-    try {
-      if (sessionId.startsWith('local_')) {
-        removeSessionLocally(sessionId);
-        return;
-      }
-
-      await deleteChatSessionRemote(sessionId);
-      console.log('✅ 聊天记录已从服务器删除');
-      removeSessionLocally(sessionId);
-    } catch (err) {
-      console.error('❌ 删除聊天记录失败:', err);
-      throw new Error('删除失败，请稍后重试');
+    if (deleted.length) {
+      const deletedIds = new Set(deleted);
+      deleted.forEach(id => owner.deletedSessionIds.add(id));
+      setSessions(previous => {
+        if (!isCurrent()) return previous;
+        const updated = previous.filter(session => !deletedIds.has(session.id));
+        if (userId) persistChatSessions(userId, updated);
+        return updated;
+      });
+      setCurrentSessionId(currentId => {
+        if (!isCurrent() || !deletedIds.has(currentId)) return currentId;
+        const fallback = sessionsRef.current.find(session => !deletedIds.has(session.id));
+        return fallback?.id || fallback?._id || '';
+      });
     }
+    return { deleted, failed };
   };
 
   const startNewSession = async (userId: string): Promise<IChat> => {
@@ -171,14 +171,16 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
         const newlyCreatedSessions = localSource.filter(session =>
           !sessionIdsAtLoadStart.has(session.id) && !mergedIds.has(session.id)
         );
-        const finalSessions = [...newlyCreatedSessions, ...mergedSessions];
+        // History may have been read before a concurrent delete finished.
+        const finalSessions = [...newlyCreatedSessions, ...mergedSessions]
+          .filter(session => !owner.deletedSessionIds.has(session.id));
 
         persistChatSessions(requestUserId, finalSessions);
         return finalSessions;
       });
       setSessionsError('');
       setSessionsLoaded(true);
-      return normalizedServerSessions;
+      return normalizedServerSessions.filter(session => !owner.deletedSessionIds.has(session.id));
     } catch (err) {
       console.error('❌ 获取聊天记录失败:', err);
       if (isCurrent()) setSessionsError('对话历史加载失败，请重试。你的草稿会保留。');
@@ -343,7 +345,7 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
     setCurrentSessionId,
     loadSessionsFromDB,
     startNewSession,
-    deleteSession,
+    deleteSessions,
     updateSessionMessages,
     saveSessionToDB,
     addCareMessage,

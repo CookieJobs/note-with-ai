@@ -1,6 +1,6 @@
 /*
 Input: 工作区外壳提供的导航、编辑会话与最近笔记
-Output: 页面共享工作区接口，包括顶栏操作挂载点；隔离渲染时返回 null
+Output: 页面共享工作区接口，包括顶栏挂载点和聊天历史的批量操作
 Pos: frontend/src/components/workspace
 Note: 修改时同步本目录 README。
 */
@@ -21,6 +21,7 @@ export type WorkspaceChatNavigation = {
   onSessionSelect: (id: string) => void;
   onNewSession: () => void | Promise<void>;
   onDeleteSession: (event: MouseEvent, id: string) => void;
+  onDeleteSessions: (ids: string[]) => void;
 };
 
 export type WorkspaceRecentNote = { id: string; title: string; href: string };
