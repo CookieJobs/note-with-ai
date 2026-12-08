@@ -69,7 +69,7 @@ export default function AgentOperations({ agent, owner, canReview, runnable, wor
   const runList = useAgentRead<Page<Run>>(`${endpoint}/runs?${new URLSearchParams({ agent, page: String(runPage), ...accountFilter, ...(status ? { status } : {}) })}`, version);
   const resultList = useAgentRead<Page<Result>>(`${endpoint}/results?${new URLSearchParams({ kind, page: String(resultPage), ...accountFilter })}`, version);
   const { data: diagnose, error: diagnoseError } = useAgentRead<Diagnostics>(owner ? `${endpoint}/diagnostics?agent=${agent}&owner=${owner}` : null, version);
-  const metrics = useAgentRead<Record<string, number>>(`${endpoint}/metrics?agent=${agent}`, version);
+  const metrics = useAgentRead<Record<string, number | null>>(`${endpoint}/metrics?agent=${agent}`, version);
   const label = agentNames[agent];
   let diagnosis = '';
   if (diagnose) {
@@ -106,10 +106,18 @@ export default function AgentOperations({ agent, owner, canReview, runnable, wor
         {!metrics.data && !metrics.error && <p>正在读取统计…</p>}
         {metrics.data && <dl className={ai.metricStrip}>{(agent === 'note_discovery'
           ? [['prepared', '已准备'], ['displayed', '已展示'], ['continued', '已继续'], ['saved', '已保存']]
-          : [['prepared', '已准备'], ['displayed', '实际展示访问'], ['answered', '已回答'], ['skipped', '已略过']]).map(([key, text]) =>
+          : [['prepared', '已准备'], ['noResult', '无合适题目'], ['suppressed', '发布前拦下'], ['visits', '新对话访问'],
+            ['readyVisits', '有题的访问'], ['visitsWithoutMaterial', '无材料访问'], ['displayed', '实际展示访问'],
+            ['answered', '已回答'], ['corrected', '前提不对'], ['resolved', '已想清楚']]).map(([key, text]) =>
           <div key={key}><dt>{text}</dt><dd>{metrics.data?.[key] ?? 0}</dd></div>)}</dl>}
         <p className={styles.panelDescription}>{agent === 'note_discovery'
-          ? '继续和保存统计近 7 天创建的发现。' : '实际展示按访问计，同一道题可能展示多次。'}</p>
+          ? '继续和保存统计近 7 天创建的发现。' : '有题率按新对话访问计算。展示后回答率按近 7 天展示过的题去重，以该题展示后存在已保存首答为准。'}</p>
+        {agent === 'proactive_question' && metrics.data && <p className={styles.panelDescription}>
+          有题率 {metrics.data.visits ? `${(100 * (metrics.data.readyVisits ?? 0) / metrics.data.visits).toFixed(1)}%` : '暂无数据'}
+          {' · '}展示后回答率 {metrics.data.exposedQuestions ? `${(100 * (metrics.data.answeredExposedQuestions ?? 0) / metrics.data.exposedQuestions).toFixed(1)}%` : '暂无数据'}
+          {' · '}平均排队 {metrics.data.meanQueueMs == null ? '暂无数据' : `${Math.round(metrics.data.meanQueueMs)} ms`}
+          {' · '}平均读题 {metrics.data.meanReadMs == null ? '暂无数据' : `${Math.round(metrics.data.meanReadMs)} ms`}
+        </p>}
       </div>
 
       <AdminTaskQueue agent={agent} owner={owner} version={version} className={`${ai.operationBlock} ${ai.queue}`} statusButtons />
@@ -171,6 +179,7 @@ export default function AgentOperations({ agent, owner, canReview, runnable, wor
       {content && <section aria-label="已授权查看的生成内容" className={ai.inlineNotice}>
         <div className={ai.sectionHeading}><h4>{content.title}</h4>
           <button className={styles.secondaryButton} type="button" onClick={() => setContent(null)}>关闭抽查</button></div>
+        {content.checkedSourceCount !== undefined && <p className={styles.panelDescription}>检查了 {content.checkedSourceCount} 篇搜索匹配的笔记</p>}
         {content.paragraphs.map((paragraph, index) => <p key={index} className={ai.reviewText}>{paragraph}</p>)}
       </section>}
     </section>

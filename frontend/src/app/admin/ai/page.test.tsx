@@ -137,6 +137,23 @@ describe('AiPage', () => {
     }));
   });
 
+  it('lets the owner enter model prices without budget fields while limits are paused', async () => {
+    const fetch = mockPage('owner');
+    const original = fetch.getMockImplementation()!;
+    const billingUrl = '/api/admin/ai/note-discovery-billing';
+    fetch.mockImplementation((url, options) => url === billingUrl ? Promise.resolve({
+      model: 'deepseek-flash', embeddingProvider: 'openrouter', embeddingModel: 'vector-model', enabled: false,
+      usageLimitsEnabled: false,
+      values: { inputPrice: '2', outputPrice: '8', embeddingPrice: '0', userDaily: '', globalDaily: '', reservation: '' },
+    }) : original(url, options));
+    render(<NoteDiscoveryEnvironmentPanel canManage />);
+    fireEvent.click(await screen.findByRole('button', { name: '配置计费与预算' }));
+    expect(await screen.findByLabelText(/生成模型输入单价/)).toBeVisible();
+    expect(screen.queryByLabelText(/每用户每日上限|全局每日上限|单次预留上限/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存模型单价' }));
+    expect(screen.getByRole('dialog', { name: '保存笔记发现模型单价' })).toBeVisible();
+  });
+
   it('lets the owner enable discovery with an audited reason', async () => {
     const fetch = mockPage('owner');
     fetch.mockImplementation((url, options) => {

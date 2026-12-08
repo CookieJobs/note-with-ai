@@ -21,7 +21,7 @@ export type Diagnostics = {
   eligible: boolean; automaticEnabled: boolean; hasCandidate: boolean; nextCheckAt?: string;
   inspected: boolean; deferredReason?: string; failureCount: number; lastOutcome?: string; last?: { status: string };
 };
-export type Review = { title: string; paragraphs: string[] };
+export type Review = { title: string; paragraphs: string[]; checkedSourceCount?: number };
 export type BulkResult = {
   items: { owner: string; agent: Agent; outcome: string; message?: string }[];
   switches: { agent: Agent; outcome: string; message?: string }[];

@@ -25,6 +25,7 @@ type BillingForm = {
   embeddingProvider: string;
   embeddingModel: string;
   enabled: boolean;
+  usageLimitsEnabled?: boolean;
   values: BillingValues;
 };
 
@@ -47,6 +48,8 @@ export default function NoteDiscoveryBillingForm({ onSaved }: {
 
   if (error) return <p role="alert" className={styles.error}>{error}</p>;
   if (!billing) return <p role="status">正在读取计费与预算…</p>;
+  const visibleGroups = billing.usageLimitsEnabled === false ? groups.slice(0, 1) : groups;
+  const saveLabel = billing.usageLimitsEnabled === false ? '保存模型单价' : '保存计费与预算';
   return (
     <form className={ai.billingForm} onSubmit={(event) => { event.preventDefault(); setConfirm(true); }}>
       <dl className={ai.billingModels}>
@@ -54,7 +57,7 @@ export default function NoteDiscoveryBillingForm({ onSaved }: {
         <div><dt>向量模型</dt><dd>{billing.embeddingProvider} / {billing.embeddingModel}</dd></div>
       </dl>
       {billing.enabled && <p className={ai.inlineNotice}>关闭环境总开关后可以修改计费与预算。</p>}
-      {groups.map(({ title, unit, fields }) => <fieldset key={title} className={ai.billingGroup}>
+      {visibleGroups.map(({ title, unit, fields }) => <fieldset key={title} className={ai.billingGroup}>
         <legend>{title}</legend>
         <div className={ai.billingFields}>
           {fields.map(({ key, label }) => (
@@ -74,10 +77,10 @@ export default function NoteDiscoveryBillingForm({ onSaved }: {
           ))}
         </div>
       </fieldset>)}
-      {!billing.enabled && <div><button className={styles.primaryButton} type="submit">保存计费与预算</button></div>}
+      {!billing.enabled && <div><button className={styles.primaryButton} type="submit">{saveLabel}</button></div>}
       {confirm && (
         <ReasonDialog
-          title="保存笔记发现计费与预算"
+          title={billing.usageLimitsEnabled === false ? '保存笔记发现模型单价' : '保存笔记发现计费与预算'}
           onClose={() => setConfirm(false)}
           onSubmit={async (reason) => {
             const status = await adminFetch<NoteDiscoveryEnvironment>(endpoint, {
