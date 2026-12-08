@@ -15,9 +15,12 @@ const limits = {
 const pricing = ['NOTE_DISCOVERY_MODEL_INPUT_CNY_PER_MILLION', 'NOTE_DISCOVERY_MODEL_OUTPUT_CNY_PER_MILLION',
   'NOTE_DISCOVERY_EMBEDDING_CNY_PER_MILLION'] as const;
 const caps = ['NOTE_DISCOVERY_USER_DAILY_CNY', 'NOTE_DISCOVERY_GLOBAL_DAILY_CNY', 'NOTE_DISCOVERY_RUN_RESERVATION_CNY'] as const;
-export function evaluationPreflight(env: NodeJS.ProcessEnv) {
-  requireSafe(env.NOTE_DISCOVERY_EVAL_ALLOW_PAID === 'yes', 'EVAL_PAID_OPT_IN_REQUIRED');
-  requireSafe(env.NOTE_DISCOVERY_TEST_MONGO_URI === EVALUATION_URI, 'EVAL_FIXED_DATABASE_REQUIRED');
+export function evaluationPreflight(env: NodeJS.ProcessEnv, scope = {
+  prefix: 'NOTE_DISCOVERY_EVAL', databaseVariable: 'NOTE_DISCOVERY_TEST_MONGO_URI', uri: EVALUATION_URI,
+}) {
+  const setting = (key: string) => env[scope.prefix + '_' + key];
+  requireSafe(setting('ALLOW_PAID') === 'yes', 'EVAL_PAID_OPT_IN_REQUIRED');
+  requireSafe(env[scope.databaseVariable] === scope.uri, 'EVAL_FIXED_DATABASE_REQUIRED');
   requireSafe(env.DEEPSEEK_API_KEY?.trim(), 'EVAL_EXPLICIT_KEY_REQUIRED');
   requireSafe(env.NOTE_DISCOVERY_ENABLED === 'true', 'EVAL_EXPLICIT_ENABLE_REQUIRED');
   requireSafe(['deepseek-flash', 'deepseek-v4-pro'].includes(env.NOTE_DISCOVERY_MODEL ?? '')
@@ -25,7 +28,7 @@ export function evaluationPreflight(env: NodeJS.ProcessEnv) {
   requireSafe(['openrouter', 'dashscope'].includes(env.EMBEDDING_PROVIDER ?? '') && env.EMBEDDING_MODEL?.trim()
     && env.NOTE_DISCOVERY_PRICED_EMBEDDING_PROVIDER === env.EMBEDDING_PROVIDER
     && env.NOTE_DISCOVERY_PRICED_EMBEDDING_MODEL === env.EMBEDDING_MODEL, 'EVAL_EXPLICIT_EMBEDDING_REQUIRED');
-  const maxMicros = Number(env.NOTE_DISCOVERY_EVAL_MAX_CNY_MICROS);
+  const maxMicros = Number(setting('MAX_CNY_MICROS'));
   requireSafe(Number.isSafeInteger(maxMicros) && maxMicros > 0 && maxMicros <= 2100000, 'EVAL_CAP_INVALID');
   const settings: Record<string, string | number> = {};
   for (const key of pricing) {
@@ -45,11 +48,11 @@ export function evaluationPreflight(env: NodeJS.ProcessEnv) {
     requireSafe(Number.isSafeInteger(value) && value > 0 && value <= maximum, 'EVAL_LIMIT_INVALID');
     settings[key] = value;
   }
-  requireSafe(/^\d{4}-\d{2}-\d{2}$/.test(env.NOTE_DISCOVERY_EVAL_PRICE_VERIFIED_AT ?? '')
-    && !!env.NOTE_DISCOVERY_EVAL_APPROVAL_ID?.trim(), 'EVAL_APPROVAL_METADATA_REQUIRED');
+  requireSafe(/^\d{4}-\d{2}-\d{2}$/.test(setting('PRICE_VERIFIED_AT') ?? '')
+    && !!setting('APPROVAL_ID')?.trim(), 'EVAL_APPROVAL_METADATA_REQUIRED');
   return { maxMicros, metadata: {
-    protocolVersion: 1, capMicros: maxMicros, approvalId: env.NOTE_DISCOVERY_EVAL_APPROVAL_ID!,
-    pricesVerifiedAt: env.NOTE_DISCOVERY_EVAL_PRICE_VERIFIED_AT!,
+    protocolVersion: 1, capMicros: maxMicros, approvalId: setting('APPROVAL_ID')!,
+    pricesVerifiedAt: setting('PRICE_VERIFIED_AT')!,
     model: env.NOTE_DISCOVERY_MODEL!, embeddingProvider: env.EMBEDDING_PROVIDER!, embeddingModel: env.EMBEDDING_MODEL!,
     keyFingerprint: createHash('sha256').update(env.DEEPSEEK_API_KEY!).digest('hex'), settings,
   } };

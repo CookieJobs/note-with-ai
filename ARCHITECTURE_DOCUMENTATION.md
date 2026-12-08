@@ -19,6 +19,14 @@ Next.js 15/React 18 承载网页，Tiptap 编辑富文本；Express 5/Mongoose �
 - [后端服务](backend/services/README.md)与[模型](backend/models/README.md)
 - [AI 配置](docs/ai-configuration.md)
 
+## AI 对话主动提问
+
+`note-discovery-worker` 并行运行独立的主动提问检查循环，按账号授权和个人开关处理保存后的笔记。每个账号预备最多四道不同主题的题，选题会轮换到较早的笔记。题卡一次展示一道题，可前后翻阅。读取题目和摘录时以账号、笔记版本和逐字摘录复核可见性。保存与删除笔记后撤下引用旧版本的题，Worker 补扫失效通知和实际文字变化。
+
+首答通过 `POST /api/chat` 流式发送。只有保存完成的首答才进入历史。客户端确认失败时用 `GET /api/chat/proactive-question/:questionId/answer-status?requestId=…` 查询自己的原请求，已提交时读取原会话，处理中保留草稿，未提交时按原请求重试。不同设备提交同一道题时，唯一索引保证最多一段首答会话，其他请求可打开该会话。历史首答保存当时使用的笔记摘录，后续轮次保存该轮实际使用的来源。
+
+主动提问使用独立运行记录和租约。试用期默认暂停额度，显式启用后按 `proactive_question` 记入笔记发现共用账本。租约过期时，Worker 回收未核清的记录。后台指标按访问统计有题率，按去重后题目统计展示后的回答率。产品事件只记录状态、耗时及关联所需的标识。[部署操作](deploy/DEPLOY_GUIDE.md#主动提问灰度默认关闭)
+
 ## 笔记写入与派生结果
 
 `backend/services/NoteUpdateOrchestrator.ts` 是创建、更新笔记核心字段的边界；`noteService.ts` 承担列表、删除和维护入口。请求必须按用户隔离，客户端不能通过笔记 ID 绕过所有权。
