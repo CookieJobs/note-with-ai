@@ -135,8 +135,8 @@ export async function prepareProactiveQuestion(owner: string, prepare: Proactive
     const turnsLeft = maxModelCalls - turn - 1;
     const canUseTools = turnsLeft > 0 && toolsLeft > 0;
     if (!canUseTools) {
-      // Present only accepted search and read results to the final model call.
-      // The native tool transcript and recent titles are needed for locating sources only.
+      // Keep final context for evidence. Search metadata stays in the tool turns,
+      // and every search match must still be read before a question can publish.
       return prepare([
         { role: 'system', content: focusOnArchive ? finalInstructions + '\nAvoid every topic in preparedTopics. When a readable note listed in archiveFocusNoteIds offers a concrete experience, center the question on that experience. Use recent evidence to check whether it is still relevant.' : finalInstructions + '\nAvoid every topic in preparedTopics.' },
         { role: 'user', content: JSON.stringify({ ...existingContext, toolResults }) },
@@ -209,7 +209,7 @@ export async function prepareProactiveQuestion(owner: string, prepare: Proactive
       history.push(result.message, ...replies);
       for (const [index, output] of outputs.entries()) {
         const name = result.message.tool_calls[index].function.name;
-        const forFinal = output.ok && (name === 'readOwnNote' || name === 'searchOwnNotes');
+        const forFinal = output.ok && name === 'readOwnNote';
         if (forFinal) toolResults.push({ name, args: result.arguments[index], data: output.data });
         replies[index].content = JSON.stringify(output);
         // Reserve the final request's current size plus space for evidence from
