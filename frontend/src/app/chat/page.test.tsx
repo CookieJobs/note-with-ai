@@ -14,7 +14,10 @@ const { authFetch, router, searchParams, readCurrentProactiveQuestion } = vi.hoi
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 
-vi.mock('../../services/proactiveQuestions', () => ({ readCurrentProactiveQuestion, recordProactiveQuestionVisit: async () => ({ ok: true }) }));
+vi.mock('../../services/proactiveQuestions', async importOriginal => ({
+  ...await importOriginal<typeof import('../../services/proactiveQuestions')>(),
+  readCurrentProactiveQuestion, recordProactiveQuestionVisit: async () => ({ ok: true }),
+}));
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
   usePathname: () => '/chat',
@@ -95,6 +98,33 @@ describe('chat page entry', () => {
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   });
 
+  it.each(['no question', 'reading failed'])('keeps the ordinary composer when proactive questions have %s', async (mode) => {
+    readCurrentProactiveQuestion.mockResolvedValue(mode === 'no question'
+      ? { ok: true, json: async () => ({ data: { experience: 'proactive', question: null } }) }
+      : { ok: false, status: 503 });
+    render(<StrictMode><ChatPage /></StrictMode>);
+    await loadServerHistory();
+    expect(readCurrentProactiveQuestion).toHaveBeenCalledOnce();
+    expect(screen.getByRole('textbox')).toBeEnabled();
+    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+    expect(noteDiscoveries.availability).not.toHaveBeenCalled();
+    expect(authFetch.mock.calls.some(([url]) => url === '/api/chat/robot/intro')).toBe(false);
+  });
+
+  it('does not insert a late question on top of an ordinary chat draft', async () => {
+    let finishRead!: (value: unknown) => void;
+    readCurrentProactiveQuestion.mockReturnValue(new Promise(resolve => { finishRead = resolve; }));
+    render(<ChatPage />);
+    await loadServerHistory();
+    const composer = screen.getByRole('textbox');
+    fireEvent.change(composer, { target: { value: '我先想聊另一件事。' } });
+    await act(async () => finishRead({ ok: true, json: async () => ({ data: { experience: 'proactive',
+      question: { id: 'late', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    } }) }));
+    expect(composer).toHaveValue('我先想聊另一件事。');
+    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+  });
+
   it('shows a prepared question on entry and only binds an explicitly selected answer', async () => {
     const question = { id: 'prepared-question', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString(),
       sourceNotes: [
@@ -115,7 +145,7 @@ describe('chat page entry', () => {
     expect(screen.getByText(question.text)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '之前的职业选择' })).toHaveAttribute('href', '/notes?highlight=first-note');
     expect(screen.getByRole('link', { name: '这周带新人' })).toHaveAttribute('href', '/notes?highlight=second-note');
-    expect(screen.getByRole('button', { name: '为什么问我' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '为什么问我' })).toHaveAttribute('aria-haspopup', 'dialog');
     expect(noteDiscoveries.availability).not.toHaveBeenCalled();
     const composer = screen.getByRole('textbox', { name: '聊天消息' });
     fireEvent.change(composer, { target: { value: '我想聊别的' } });
@@ -125,12 +155,85 @@ describe('chat page entry', () => {
     fireEvent.click(screen.getByRole('button', { name: '开启新对话' }));
     await loadServerHistory();
     fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
+    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveTextContent(question.text);
+    expect(screen.queryByText('今天，想从哪里聊起？')).not.toBeInTheDocument();
+    expect(sent).toHaveLength(1);
     fireEvent.change(composer, { target: { value: '想，我也想参与决定方向。' } });
     fireEvent.keyDown(composer, { key: 'Enter' });
     await loadServerHistory();
     expect(sent[1]?.questionId).toBe(question.id);
     expect(sent[1]?.messages.map(message => message.role)).toEqual(['user']);
   });
+
+  it.each(['断流', '超时', '刷新后恢复', '服务端未提交', '另一端已回答'])(
+    'renders first-answer chunks and recovers the original request after %s', async (failure) => {
+      const question = { id: 'prepared-question', text: '你现在怎么看管理这件事？', expiresAt: new Date(Date.now() + 300_000).toISOString() };
+      const answer = '我想先试试带新人。';
+      const saved: IChat = { id: 'saved-answer', title: '已保存的首答', sourceMode: 'proactive_question', messages: [
+        { role: 'assistant', content: question.text }, { role: 'user', content: answer }, { role: 'assistant', content: '完整回答。', sourceSnapshots: [
+          { noteId: 'source-note', title: '我之前的想法', contentText: '笔记里的一小段', revision: 1, updatedAt: '2026-11-28T00:00:00Z', hasImages: false },
+        ] },
+      ] };
+      const posts: { questionId: string; requestId: string }[] = [];
+      let closeStream!: () => void;
+      let historyReads = 0;
+      let statusQuery = '';
+      readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'proactive', question } }) });
+      authFetch.mockImplementation(async (url: string, options?: RequestInit) => {
+        if (url.startsWith('/api/chat/sessions')) return sessionsResponse(++historyReads > 1 ? [saved] : []);
+        if (url.includes('answer-status')) {
+          statusQuery = url;
+          const data = failure === '另一端已回答' ? { status: 'conflict', sessionId: saved.id }
+            : failure === '服务端未提交' ? { status: 'uncommitted' } : { status: 'committed', session: saved };
+          return { ok: true, json: async () => ({ data }) };
+        }
+        if (url !== '/api/chat') return { ok: false };
+        posts.push(JSON.parse(String(options?.body)));
+        if (posts.length > 1) return committedResponse(saved);
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('data: {"chunk":"正在生成的回复"}\n\n'));
+            closeStream = () => controller.close();
+          },
+        }));
+      });
+      const page = render(<ChatPage />);
+      await loadServerHistory();
+      fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
+      const composer = screen.getByRole('textbox', { name: '聊天消息' });
+      fireEvent.change(composer, { target: { value: answer } });
+      fireEvent.keyDown(composer, { key: 'Enter' });
+      await loadServerHistory();
+      expect(screen.getByText('正在生成的回复')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '已保存的首答' })).not.toBeInTheDocument();
+      expect(localStorage.getItem('chat_sessions_user-1')).not.toContain('正在生成的回复');
+      if (failure === '超时') await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      else await act(async () => { closeStream(); });
+      expect(screen.queryByText('正在生成的回复')).not.toBeInTheDocument();
+      expect(composer).toHaveValue(answer);
+      if (failure === '刷新后恢复') {
+        page.unmount();
+        render(<ChatPage />);
+        await loadServerHistory();
+      }
+      fireEvent.click(screen.getByRole('button', { name: '确认并重试首答' }));
+      await loadServerHistory();
+      expect(statusQuery).toContain(`requestId=${posts[0].requestId}`);
+      if (failure === '另一端已回答') {
+        expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue(answer);
+        fireEvent.click(screen.getByRole('button', { name: '打开已有对话' }));
+        await loadServerHistory();
+        expect(historyReads).toBeGreaterThan(1);
+      }
+      if (failure === '服务端未提交') {
+        expect(posts).toHaveLength(2);
+        expect(posts[1]).toMatchObject(posts[0]);
+      } else expect(posts).toHaveLength(1);
+      expect(screen.getByText('完整回答。')).toBeInTheDocument();
+      expect(screen.getByText('查看本次使用的笔记摘录')).toBeInTheDocument();
+    },
+  );
 
   it('temporarily collapses the prepared question and restores its actions without dismissing it', async () => {
     const question = {
@@ -142,7 +245,7 @@ describe('chat page entry', () => {
     await loadServerHistory();
 
     const card = screen.getByRole('region', { name: '有个问题想问你' });
-    const toggle = within(card).getByRole('button', { name: '暂时略过' });
+    const toggle = within(card).getByRole('button', { name: '收起' });
     toggle.focus();
     await act(async () => { fireEvent.click(toggle); });
 
@@ -159,8 +262,150 @@ describe('chat page entry', () => {
     expect(within(card).getByRole('link', { name: '之前的职业选择' })).toBeVisible();
     expect(within(card).getByRole('button', { name: '为什么问我' })).toBeVisible();
     fireEvent.click(within(card).getByRole('button', { name: '回答这个问题' }));
-    expect(within(card).getByRole('status')).toHaveTextContent('正在回答这个问题');
+    expect(card).not.toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveTextContent(question.text);
+    const composer = screen.getByRole('textbox', { name: '聊天消息' });
+    expect(composer).toHaveFocus();
+    fireEvent.change(composer, { target: { value: '想了一半的草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '返回问题卡片' }));
+    expect(screen.getByRole('region', { name: '有个问题想问你' })).toBeVisible();
+    expect(composer).toHaveValue('想了一半的草稿');
+  });
+
+  it('browses four prepared questions in order without changing feedback or the draft', async () => {
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const questions = [
+      '你想从哪一项调整开始？', '你想怎样安排游泳时间？', '你想保留哪一种阅读习惯？', '你会怎样安排下次复盘？',
+    ].map((text, index) => ({
+      id: 'question-' + (index + 1), text, expiresAt,
+      sourceNotes: [{ noteId: 'source-' + (index + 1), title: '来源笔记 ' + (index + 1), noteDate: '2026-11-28T00:00:00.000Z' }],
+    }));
+    const replacement = { requestId: 'old-swap', action: 'replace', text: '旧版换题残留', canRestore: true };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({
+      data: { experience: 'proactive', question: questions[0], questions, replacement },
+    }) });
+    render(<ChatPage />);
+    await loadServerHistory();
+    const card = screen.getByRole('region', { name: '有个问题想问你' });
+    const composer = screen.getByRole('textbox', { name: '聊天消息' });
+    const questionArea = screen.getByRole('region', { name: '主动提问' });
+    expect(composer.compareDocumentPosition(questionArea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(questionArea).toContainElement(card);
+    fireEvent.change(composer, { target: { value: '先保留这段草稿' } });
+
+    expect(within(card).queryByText('回看原题')).not.toBeInTheDocument();
+    expect(within(card).queryByText(replacement.text)).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: '上一题' })).toBeDisabled();
+    const readsBefore = readCurrentProactiveQuestion.mock.calls.length;
+    const verifyQuestion = (index: number) => {
+      const currentCard = screen.getByRole('region', { name: '有个问题想问你' });
+      expect(within(currentCard).getByText('第 ' + (index + 1) + ' / 4 题')).toBeVisible();
+      expect(within(currentCard).getByRole('heading', { name: questions[index].text })).toBeVisible();
+      expect(within(currentCard).getByRole('link', { name: '来源笔记 ' + (index + 1) })).toHaveAttribute(
+        'href', '/notes?highlight=source-' + (index + 1),
+      );
+      for (const other of questions.filter(q => q.id !== questions[index].id)) {
+        expect(within(currentCard).queryByRole('heading', { name: other.text })).not.toBeInTheDocument();
+      }
+    };
+    verifyQuestion(0);
+    for (const index of [1, 2, 3]) {
+      fireEvent.click(screen.getByRole('button', { name: '下一题' }));
+      verifyQuestion(index);
+    }
+    expect(screen.getByRole('button', { name: '下一题' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '上一题' }));
+    verifyQuestion(2);
+    expect(composer).toHaveValue('先保留这段草稿');
+    expect(readCurrentProactiveQuestion).toHaveBeenCalledTimes(readsBefore);
+    expect(authFetch).not.toHaveBeenCalledWith(expect.stringContaining('/feedback'), expect.anything());
+  });
+
+  it('keeps a single prepared question free of navigation and legacy swap history', async () => {
+    const question = { id: 'only', text: '你想怎样调整节奏？', expiresAt: new Date(Date.now() + 300_000).toISOString() };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({
+      data: { experience: 'proactive', question, questions: [question],
+        replacement: { requestId: 'old-swap', text: '旧题', canRestore: true } },
+    }) });
+    render(<ChatPage />);
+    await loadServerHistory();
+    expect(screen.getByRole('heading', { name: question.text })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '回看原题' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the same question selected when the background worker prepares another one', async () => {
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const questions = ['你会怎么安排这周？', '你想怎样调整阅读节奏？', '下次小组复盘先聊什么？']
+      .map((text, index) => ({ id: 'question-' + index, text, expiresAt }));
+    const response = (ready: typeof questions) => ({
+      ok: true, json: async () => ({ data: { experience: 'proactive', question: ready[0], questions: ready } }),
+    });
+    readCurrentProactiveQuestion.mockResolvedValue(response(questions.slice(0, 2)));
+    render(<ChatPage />);
+    await loadServerHistory();
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第 2 / 2 题')).toBeVisible();
+    const composer = screen.getByRole('textbox', { name: '聊天消息' });
+    fireEvent.change(composer, { target: { value: '先写几句' } });
+
+    readCurrentProactiveQuestion.mockResolvedValue(response(questions));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByText('第 2 / 3 题')).toBeVisible();
+    expect(screen.getByRole('heading', { name: questions[1].text })).toBeVisible();
+    expect(screen.getByRole('button', { name: '下一题' })).toBeEnabled();
+    expect(composer).toHaveValue('先写几句');
+  });
+
+  it.each([
+    ['incorrect', '前提不对'],
+    ['resolved', '这件事已想清楚'],
+  ])('undoes %s feedback without exposing a second question under the card', async (action, label) => {
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const question = { id: 'hidden', text: '你想怎样调整工作安排？', expiresAt };
+    const next = { id: 'next', text: '你想怎样安排运动？', expiresAt };
+    const replacement = { requestId: 'feedback-request', action, text: question.text, canRestore: true };
+    const response = (data: object) => ({ ok: true, json: async () => ({ data }) });
+    readCurrentProactiveQuestion.mockResolvedValue(response({ experience: 'proactive', question, questions: [question, next] }));
+    authFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith('/feedback')) return response({ replacement, question: next, questions: [next] });
+      if (url.endsWith('/restore')) return response({ question, questions: [question, next] });
+      return sessionsResponse([]);
+    });
+    render(<ChatPage />);
+    await loadServerHistory();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    await loadServerHistory();
+    expect(screen.getByRole('heading', { name: next.text })).toBeVisible();
+    expect(screen.queryByText('回看原题')).not.toBeInTheDocument();
+    expect(screen.queryByText(question.text)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '撤销反馈' }));
+    await loadServerHistory();
+    expect(screen.getByRole('heading', { name: question.text })).toBeVisible();
+    expect(screen.getByRole('button', { name: '回答这个问题' })).toBeEnabled();
+    expect(authFetch).toHaveBeenCalledWith('/api/chat/proactive-question/restore', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ requestId: replacement.requestId }),
+    }));
+  });
+
+  it('answers a text-only legacy question from the same collection as other questions', async () => {
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const first = { id: 'first', text: '这是题组第一题？', expiresAt };
+    const old = { id: 'old', text: '这是已保存的另一道题？', expiresAt, savedTextOnly: true };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({
+      data: { experience: 'proactive', question: first, questions: [first, old] },
+    }) });
+    render(<ChatPage />);
+    await loadServerHistory();
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByRole('heading', { name: old.text })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '为什么问我' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
+    expect(screen.getByRole('main')).toHaveTextContent(old.text);
     expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveFocus();
+    expect(authFetch).not.toHaveBeenCalledWith('/api/chat/proactive-question/restore', expect.anything());
   });
 
   it('returns from an original note to the same prepared question and preserves the answer draft', async () => {
@@ -168,9 +413,13 @@ describe('chat page entry', () => {
       id: 'prepared-question', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString(),
       sourceNotes: [{ noteId: 'career', title: '之前的职业选择', noteDate: '2026-11-28T00:00:00.000Z' }],
     };
-    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({ data: { experience: 'proactive', question } }) });
+    const first = { id: 'first', text: '另一道关于旅行的问题？', expiresAt: question.expiresAt };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({
+      data: { experience: 'proactive', question: first, questions: [first, question] },
+    }) });
     const original = render(<ChatPage />);
     await loadServerHistory();
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }));
     fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
     fireEvent.change(screen.getByRole('textbox', { name: '聊天消息' }), { target: { value: '先回看原笔记再写' } });
     fireEvent.click(screen.getByRole('link', { name: '之前的职业选择' }));
@@ -182,10 +431,35 @@ describe('chat page entry', () => {
     searchParams.value = 'question=prepared-question';
     render(<ChatPage />);
     await loadServerHistory();
-    expect(screen.getByRole('heading', { name: question.text })).toBeVisible();
-    expect(screen.getByText('正在回答这个问题')).toBeVisible();
+    expect(screen.getByRole('main')).toHaveTextContent(question.text);
+    expect(screen.getByRole('button', { name: '返回问题卡片' })).toBeVisible();
     expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue('先回看原笔记再写');
     expect(readChatSourceReturn('user-1')).toBeNull();
+  });
+
+  it('restores the question area scroll position after browsing its original note', async () => {
+    const question = {
+      id: 'prepared-question', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      sourceNotes: [{ noteId: 'career', title: '之前的职业选择', noteDate: '2026-11-28T00:00:00.000Z' }],
+    };
+    readCurrentProactiveQuestion.mockResolvedValue({ ok: true, json: async () => ({
+      data: { experience: 'proactive', question, questions: [question] },
+    }) });
+    const original = render(<ChatPage />);
+    await loadServerHistory();
+    const questionArea = screen.getByRole('region', { name: '主动提问' });
+    questionArea.scrollTop = 110;
+    fireEvent.click(within(questionArea).getByRole('link', { name: '之前的职业选择' }));
+    expect(router.push).toHaveBeenCalledWith('/notes?highlight=career&fromQuestion=prepared-question');
+    expect(readChatSourceReturn('user-1')).toMatchObject({ questionId: question.id, answering: false, scrollTop: 110 });
+
+    original.unmount();
+    searchParams.value = 'question=prepared-question';
+    render(<ChatPage />);
+    await loadServerHistory();
+    const restoredArea = screen.getByRole('region', { name: '主动提问' });
+    expect(within(restoredArea).getByRole('heading', { name: question.text })).toBeVisible();
+    expect(restoredArea.scrollTop).toBe(110);
   });
 
   it('preserves the draft as ordinary chat when the original question is no longer current', async () => {
@@ -217,6 +491,7 @@ describe('chat page entry', () => {
     await loadServerHistory();
     expect(screen.getByRole('region', { name: '正在讨论' })).toHaveTextContent('选中的笔记');
     expect(screen.getByText('围绕这篇笔记提问')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '选中的笔记' })).not.toBeInTheDocument();
     expect(screen.queryByText('这是历史消息')).not.toBeInTheDocument();
     expect(authFetch.mock.calls.some(([url]) => url === '/api/chat/robot/intro')).toBe(false);
   });
@@ -537,7 +812,10 @@ describe('chat page entry', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '聊天消息' }), { target: { value: '下周怎么安排？' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送消息' })); });
 
-    expect(screen.getByText('本次回答依据')).toBeInTheDocument();
+    // 绑定笔记的顶部已标明正在讨论哪篇笔记，回答底部不再重复来源标题与版本。
+    expect(screen.queryByText('本次回答依据')).not.toBeInTheDocument();
+    expect(screen.getByText('查看本次使用的笔记原文')).toBeInTheDocument();
+    expect(screen.queryByText(/版本/)).not.toBeInTheDocument();
     expect(screen.getByText('周三20分钟；周日25分钟。')).toBeInTheDocument();
     // Committed history no longer contains message-level care metadata.
     // Keep the opening identity without using a later answer's snapshot as its excerpt.

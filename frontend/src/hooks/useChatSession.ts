@@ -18,7 +18,7 @@ interface UseChatSessionReturn {
   sessionsLoaded: boolean;
   sessionsError: string;
   sessionsLoading: boolean;
-  retrySessions: () => Promise<void>;
+  retrySessions: () => Promise<IChat[] | undefined>;
   currentSessionId: string;
   currentSession: IChat | undefined;
   setSessions: React.Dispatch<React.SetStateAction<IChat[]>>;
@@ -119,7 +119,7 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
       });
       setCurrentSessionId(currentId => {
         if (!isCurrent() || !deletedIds.has(currentId)) return currentId;
-        const fallback = sessionsRef.current.find(session => !deletedIds.has(session.id));
+        const fallback = sessionsRef.current.find(session => session.messages.length && !deletedIds.has(session.id));
         return fallback?.id || fallback?._id || '';
       });
     }
@@ -191,7 +191,7 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
   };
 
   const retrySessions = async () => {
-    if (userId) await loadSessionsFromDB(userId, readChatSessionsFromStorage(userId));
+    if (userId) return loadSessionsFromDB(userId, readChatSessionsFromStorage(userId));
   };
 
   const updateSessionMessages = (sessionId: string, newMessages: IMessage[], userId?: string) => {

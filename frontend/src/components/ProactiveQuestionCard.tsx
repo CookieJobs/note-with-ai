@@ -1,54 +1,62 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, Ellipsis, FileText, Info, MessageCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Ellipsis, FileText, Info, MessageCircle } from 'lucide-react';
+import ProactiveQuestionEvidence from './ProactiveQuestionEvidence';
 import { authFetch } from '../utils/auth';
 import styles from '../app/chat/chat.module.scss';
+import type { ProactiveQuestion, ProactiveQuestionResult, QuestionCorrectionAction } from '../services/proactiveQuestions';
 
-export interface ProactiveQuestion {
-  id: string;
-  text: string;
-  lead?: string;
-  expiresAt: string;
-  sourceNotes?: { noteId: string; title: string; noteDate: string }[];
+export type { ProactiveQuestion } from '../services/proactiveQuestions';
+
+const feedbackOptions = [
+  ['incorrect', '前提不对'],
+  ['resolved', '这件事已想清楚'],
+] as const;
+
+function presentQuestion(text: string) {
+  if (text.length < 78 || !/[？?]$/u.test(text)) return { prompt: text, context: '' };
+  // Older questions may embed a long setup before a complete question. Split only
+  // at an explicit sentence or dash boundary, keeping the original for the chat.
+  const boundaries = Array.from(text.matchAll(/——|。/gu));
+  const boundary = boundaries.at(-1);
+  if (!boundary || boundary.index === undefined) return { prompt: text, context: '' };
+  const prompt = text.slice(boundary.index + boundary[0].length).trim();
+  if (boundary.index < 24 || !/^(?:当|如果|假如|你|对你|在)/u.test(prompt)) return { prompt: text, context: '' };
+  const context = text.slice(0, boundary.index + (boundary[0] === '。' ? 1 : 0)).trim();
+  return { prompt, context };
 }
 
-export default function ProactiveQuestionCard({ question, answering, onAnswer, onCancel, onDismiss }: {
+type DetailsProps = {
   question: ProactiveQuestion;
-  answering: boolean;
   onAnswer: () => void;
-  onCancel: () => void;
-  onDismiss: () => void;
+  onDismiss: (feedback: QuestionCorrectionAction | null, result?: ProactiveQuestionResult) => void;
+};
+
+export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, navigation, feedbackUndo }: DetailsProps & {
+  navigation?: { position: number; total: number; onNavigate: (index: number) => void };
+  feedbackUndo?: ReactNode;
 }) {
-  const [sources, setSources] = useState<{ noteId?: string; sessionId?: string; title: string; excerpt: string; noteDate: string }[]>([]);
-  const [why, setWhy] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const infoDialog = useRef<HTMLDialogElement>(null);
   const infoTitleId = useId();
   const contentId = useId();
-  const feedbackIds = useRef(new Map<string, string>());
-  const endpoint = '/api/chat/proactive-question/' + question.id;
-  async function request(path: string, options?: RequestInit) {
-    setPending(true);
-    setError('');
-    try {
-      const response = await authFetch(endpoint + path, options);
-      if (response.status === 404) { onDismiss(); return; }
-      if (!response.ok) throw new Error('proactive_question_request_failed');
-      const { data } = await response.json();
-      if (path === '/evidence') { setSources(data.sources); setWhy(data.whyNow); }
-      else onDismiss();
-    } catch { setError('暂时无法完成，请重试。'); }
-    finally { setPending(false); }
-  }
-  function sendFeedback(action: 'incorrect' | 'resolved') {
-    const requestId = feedbackIds.current.get(action) ?? crypto.randomUUID();
-    feedbackIds.current.set(action, requestId);
-    void request('/feedback', { method: 'POST', body: JSON.stringify({ action, requestId }) });
-  }
+  const previousButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const focusOnBoundary = useRef<'previous' | 'next' | null>(null);
+  useEffect(() => {
+    if (!focusOnBoundary.current) return;
+    (focusOnBoundary.current === 'previous' ? previousButton : nextButton).current?.focus({ preventScroll: true });
+    focusOnBoundary.current = null;
+  }, [question.id]);
+  const navigate = (index: number, button: HTMLButtonElement) => {
+    if (document.activeElement === button) {
+      if (index === 0) focusOnBoundary.current = 'next';
+      else if (index === (navigation?.total ?? 0) - 1) focusOnBoundary.current = 'previous';
+    }
+    navigation?.onNavigate(index);
+  };
   return <section className={styles.proactiveQuestion} aria-label="有个问题想问你">
     <div className={styles.proactiveHeader}>
       <div className={styles.proactiveLabel}>
@@ -60,10 +68,10 @@ export default function ProactiveQuestionCard({ question, answering, onAnswer, o
           onClick={() => infoDialog.current?.showModal()}>
           <Info size={15} aria-hidden="true" />功能说明
         </button>
-        {!answering && <button type="button" className={styles.proactiveInfoButton}
+        <button type="button" className={styles.proactiveInfoButton}
           aria-controls={contentId} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
-          {collapsed ? '继续查看' : '暂时略过'}
-        </button>}
+          {collapsed ? '继续查看' : '收起'}
+        </button>
       </div>
     </div>
     <dialog ref={infoDialog} className={styles.proactiveInfoDialog} aria-labelledby={infoTitleId}>
@@ -94,46 +102,115 @@ export default function ProactiveQuestionCard({ question, answering, onAnswer, o
           </div>
         </li>
       </ol>
-      <p className={styles.proactiveInfoNote}>你可以点「来自笔记」回看原文，或点「为什么问我」看依据。想聊就回答，也可以略过。</p>
+      <p className={styles.proactiveInfoNote}>你可以点「来自笔记」看原文，或点「为什么问我」看依据。准备了多道问题时，可逐题浏览，挑一题回答。</p>
       <footer><button type="button" onClick={() => infoDialog.current?.close()}>知道了</button></footer>
     </dialog>
     <div id={contentId} className={styles.proactiveContent} hidden={collapsed}>
-      {question.lead && <p className={styles.proactiveLead}>{question.lead}</p>}
-      <h2 className={styles.proactivePrompt}>{question.text}</h2>
-      {!!question.sourceNotes?.length && <div className={styles.proactiveSources} aria-label="原笔记">
-        <span>来自笔记</span>
-        <ul>{question.sourceNotes.map(note => <li key={note.noteId}>
-          <Link className={styles.proactiveSourceLink} data-proactive-source={note.noteId}
-            href={'/notes?highlight=' + encodeURIComponent(note.noteId)} prefetch={false}>
-            <FileText size={15} aria-hidden="true" />
-            <span>{note.title || '无标题笔记'}</span>
-            {!note.title && <time dateTime={note.noteDate}>{new Date(note.noteDate).toLocaleDateString('zh-CN')}</time>}
-            <ChevronRight className={styles.proactiveSourceArrow} size={15} aria-hidden="true" />
-          </Link>
-        </li>)}</ul>
-      </div>}
-      <div className={styles.proactiveFooter}>
-        <div className={styles.proactiveActions}>
-          {answering ? <><span role="status">正在回答这个问题</span><button type="button" onClick={onCancel}>取消</button></>
-            : <button type="button" className={styles.proactivePrimary} onClick={onAnswer}>回答这个问题</button>}
-          <button type="button" aria-expanded={!!why} disabled={pending} onClick={() => why ? setWhy('') : void request('/evidence')}>
-            为什么问我 <ChevronDown size={14} aria-hidden="true" />
-          </button>
-        </div>
-        {!answering && <details className={styles.proactiveMore}>
-          <summary><Ellipsis size={16} aria-hidden="true" />更多操作</summary>
-          <div className={styles.proactiveActions}>
-            {([['incorrect', '前提不对'], ['resolved', '这件事已想清楚']] as const).map(([action, label]) =>
-              <button key={action} type="button" disabled={pending} onClick={() => sendFeedback(action)}>{label}</button>)}
-          </div>
-        </details>}
-      </div>
-      {why && <div className={styles.proactiveEvidence}><p>{why}</p>{sources.map(source => <blockquote key={(source.noteId ?? source.sessionId) + source.excerpt}>
-        <a href={source.sessionId ? '/chat?session=' + encodeURIComponent(source.sessionId) : '/notes?highlight=' + encodeURIComponent(source.noteId || '')}>{source.title || '原文笔记'}</a>
-        {' · '}<time dateTime={source.noteDate}>{new Date(source.noteDate).toLocaleDateString('zh-CN')}</time>
-        <p>{source.excerpt}</p>
-      </blockquote>)}</div>}
-      {error && <p role="alert">{error}</p>}
+      <QuestionDetails key={question.id} question={question} onAnswer={onAnswer} onDismiss={onDismiss} collapsed={collapsed} />
+      {navigation && navigation.total > 1 && <nav className={styles.proactivePager} aria-label="浏览已准备的问题">
+        <button type="button" ref={previousButton} disabled={navigation.position === 0}
+          onClick={event => navigate(navigation.position - 1, event.currentTarget)}>
+          <ChevronLeft size={17} aria-hidden="true" />上一题
+        </button>
+        <span aria-live="polite" aria-atomic="true">{`第 ${navigation.position + 1} / ${navigation.total} 题`}</span>
+        <button type="button" ref={nextButton} disabled={navigation.position + 1 === navigation.total}
+          onClick={event => navigate(navigation.position + 1, event.currentTarget)}>
+          下一题<ChevronRight size={17} aria-hidden="true" />
+        </button>
+      </nav>}
+      {feedbackUndo}
     </div>
   </section>;
+}
+
+function QuestionDetails({ question, onAnswer, onDismiss, collapsed }: DetailsProps & { collapsed: boolean }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const firstActionRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const { prompt, context } = presentQuestion(question.text);
+  const feedbackIds = useRef(new Map<QuestionCorrectionAction, string>());
+
+  useEffect(() => {
+    if (collapsed) { setMoreOpen(false); return; }
+    if (!moreOpen) return;
+    firstActionRef.current?.focus({ preventScroll: true });
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !moreRef.current?.contains(event.target)) setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => document.removeEventListener('pointerdown', dismissOutside);
+  }, [collapsed, moreOpen]);
+
+  async function sendFeedback(action: QuestionCorrectionAction) {
+    const requestId = feedbackIds.current.get(action) ?? crypto.randomUUID();
+    feedbackIds.current.set(action, requestId);
+    setPending(true);
+    setError('');
+    try {
+      const response = await authFetch('/api/chat/proactive-question/' + question.id + '/feedback', {
+        method: 'POST', body: JSON.stringify({ action, requestId }),
+      });
+      if (response.status === 404) { onDismiss(null); return; }
+      if (!response.ok) throw new Error('proactive_question_request_failed');
+      const { data }: { data?: ProactiveQuestionResult } = await response.json();
+      onDismiss(action, data);
+    } catch { setError('暂时无法完成，请重试。'); }
+    finally { setPending(false); }
+  }
+
+  return <>
+      <div className={styles.proactiveQuestionText}>
+        <h2 tabIndex={-1} data-proactive-question-heading
+          className={prompt.length > 78 ? styles.proactiveLongPrompt : styles.proactivePrompt}>{prompt}</h2>
+        {question.lead && <p className={styles.proactiveLead}>{question.lead}</p>}
+        {context && <p className={styles.proactiveLead}>{context}</p>}
+      </div>
+      <ProactiveQuestionSources question={question} />
+      <div className={styles.proactiveFooter}>
+        <div className={styles.proactiveActions}>
+          <button type="button" className={styles.proactivePrimary} disabled={pending} onClick={onAnswer}>回答这个问题</button>
+          {!question.savedTextOnly && <ProactiveQuestionEvidence questionId={question.id} />}
+        </div>
+        <div className={styles.proactiveMore} ref={moreRef}
+          onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMoreOpen(false); }}
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || !moreOpen) return;
+            event.preventDefault();
+            setMoreOpen(false);
+            moreTriggerRef.current?.focus({ preventScroll: true });
+          }}>
+          <button type="button" ref={moreTriggerRef} className={styles.proactiveMoreTrigger}
+            aria-expanded={moreOpen} aria-controls={menuId} onClick={() => setMoreOpen(value => !value)}>
+            <Ellipsis size={16} aria-hidden="true" />更多操作
+          </button>
+          {moreOpen && <div id={menuId} role="group" aria-label="问题操作" className={styles.proactiveMorePanel}>
+            {feedbackOptions.map(([action, label], index) => <button key={action} type="button" disabled={pending}
+              ref={index === 0 ? firstActionRef : undefined} onClick={() => void sendFeedback(action)}>
+              {label}
+            </button>)}
+            {error && <p role="alert">{error}</p>}
+          </div>}
+        </div>
+      </div>
+  </>;
+}
+
+export function ProactiveQuestionSources({ question, compact = false }: { question: ProactiveQuestion; compact?: boolean }) {
+  if (!question.sourceNotes?.length) return null;
+  return <div className={compact ? styles.proactiveConversationSources : styles.proactiveSources} aria-label="来自笔记">
+    <span>来自笔记</span>
+    <ul>{question.sourceNotes.map(note => <li key={note.noteId}>
+      <Link className={styles.proactiveSourceLink} data-proactive-source={note.noteId}
+        href={'/notes?highlight=' + encodeURIComponent(note.noteId)} prefetch={false}>
+        <FileText size={15} aria-hidden="true" />
+        <span>{note.title || '无标题笔记'}</span>
+        {!note.title && <time dateTime={note.noteDate}>{new Date(note.noteDate).toLocaleDateString('zh-CN')}</time>}
+        <ChevronRight className={styles.proactiveSourceArrow} size={14} aria-hidden="true" />
+      </Link>
+    </li>)}</ul>
+  </div>;
 }

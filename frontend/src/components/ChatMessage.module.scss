@@ -1,6 +1,6 @@
 /*
 Input: 聊天开场、Markdown 表格与实际来源快照
-Output: AI 开场身份、消息排版、表格滚动及来源原文展开样式
+Output: AI 开场身份、消息排版、表格滚动及按上下文收放的来源原文样式
 Pos: 前端聊天消息组件样式
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -313,19 +313,41 @@ Note: 一旦我被更新，务必更新我的开头注释，以及所属的文�
   &:focus-visible { outline: 2px solid var(--workspace-accent); outline-offset: 4px; border-radius: 2px; }
 }
 
-.sourceMetadata { display: flex; flex-wrap: wrap; column-gap: 12px; margin-top: 3px; font-size: 12px; }
 .sourceLimitation { margin: 4px 0 0; font-size: 12px; }
+
+/* 绑定笔记就在对话里：只留一行可展开的当轮原文，不重复标题与版本 */
+.boundNoteSource {
+  margin-top: -4px;
+  color: var(--workspace-muted);
+  font-size: 12px;
+
+  .sourceDetails { margin-top: 0; }
+}
+
 .sourceDetails {
   margin-top: 8px;
 
   summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
     width: fit-content;
+    margin-left: -3px;
+    padding: 3px 8px 3px 3px;
+    border-radius: 6px;
     cursor: pointer;
     font-size: 12px;
+    list-style: none;
+    transition: background-color 160ms ease-out, color 160ms ease-out;
 
-    &:hover { color: var(--workspace-ink); }
-    &:focus-visible { outline: 2px solid var(--workspace-accent); outline-offset: 4px; border-radius: 2px; }
+    &::-webkit-details-marker { display: none; }
+    &:hover { color: var(--workspace-ink); background: var(--workspace-hover); }
+    &:focus-visible { outline: 2px solid var(--workspace-accent); outline-offset: 2px; }
+
+    svg { flex-shrink: 0; transition: transform 160ms ease-out; }
   }
+
+  &[open] > summary svg { transform: rotate(90deg); }
 }
 
 .sourceText {
@@ -466,7 +488,7 @@ Note: 一旦我被更新，务必更新我的开头注释，以及所属的文�
   }
 }
 
-@media (prefers-reduced-motion: reduce) { .loadingDots span, .blinkingCursor, .searchingNotesContainer { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .loadingDots span, .blinkingCursor, .searchingNotesContainer { animation: none; } .sourceDetails summary, .sourceDetails summary svg { transition: none; } }
 
 .assistantIdentity { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--workspace-muted); font-size: 12px; font-weight: 500; }
 .assistantIdentity span { color: var(--workspace-accent); font-size: 16px; }

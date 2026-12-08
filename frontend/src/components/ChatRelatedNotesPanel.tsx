@@ -8,6 +8,8 @@ interface ChatRelatedNotesPanelProps {
   hidden?: boolean;
   relatedNotes: IRelatedNote[];
   className?: string;
+  /** 回答是否逐条展示“本次回答依据”。单笔记讨论把笔记放在屏上，不再重复依据。 */
+  evidenceVisible?: boolean;
   onNoteClick?: (noteId: string) => void;
 }
 
@@ -15,6 +17,7 @@ export default function ChatRelatedNotesPanel({
   hidden,
   relatedNotes,
   className = '',
+  evidenceVisible = true,
   onNoteClick,
 }: ChatRelatedNotesPanelProps) {
   const similarityLabel = (score: number) =>
@@ -33,7 +36,9 @@ export default function ChatRelatedNotesPanel({
           <span className={styles.count}>{relatedNotes.length || ''}</span>
         </h2>
       </div>
-      <p className={styles.intro}>发现对话线索。回答实际采用的内容见“本次回答依据”。</p>
+      <p className={styles.intro}>{evidenceVisible
+        ? '发现对话线索。回答实际采用的内容见“本次回答依据”。'
+        : '发现对话线索。相关记录来自对话中提到的笔记，不作为回答来源。'}</p>
       <div className={styles.list}>
         {relatedNotes.length === 0 ? (
           <div className={styles.empty}>

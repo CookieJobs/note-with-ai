@@ -13,8 +13,8 @@ import type { Note } from '../hooks/useNotes';
 import RichTextViewer from './RichTextViewer';
 import styles from '../NotesWorkspace.module.scss';
 
-type Props = { note: Note; onEdit: () => void; onDelete: (trigger?: HTMLButtonElement | null) => void; onRelated: () => void; relatedOpen: boolean; onDiscuss?: () => void; discussing?: boolean };
-export default function NoteWorkspaceReader({ note, onEdit, onDelete, onRelated, relatedOpen, onDiscuss, discussing }: Props) {
+type Props = { note: Note; onEdit: () => void; onDelete: (trigger?: HTMLButtonElement | null) => void; onRelated: () => void; relatedOpen: boolean; onDiscuss?: () => void; discussionOpen?: boolean };
+export default function NoteWorkspaceReader({ note, onEdit, onDelete, onRelated, relatedOpen, onDiscuss, discussionOpen }: Props) {
   const topbar = useWorkspace()?.topbarActions;
   const [more, setMore] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
@@ -23,9 +23,9 @@ export default function NoteWorkspaceReader({ note, onEdit, onDelete, onRelated,
   const date = new Date(note.createdAt);
   const dateLabel = Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
   const tools = <div className={styles.readerTools} aria-label="笔记操作" role="group">
-    {onDiscuss && <button type="button" className={styles.button} disabled={discussing} onClick={onDiscuss}
-      aria-label={discussing ? '正在创建对话…' : '和 AI 讨论'} title="和 AI 讨论">
-      <MessageCircle size={15} aria-hidden="true" /><span className={styles.detailActionLabel}>{discussing ? '正在创建对话…' : '和 AI 讨论'}</span>
+    {onDiscuss && <button type="button" className={styles.button} aria-expanded={discussionOpen ?? false} onClick={onDiscuss}
+      aria-label="和 AI 讨论" title="和 AI 讨论">
+      <MessageCircle size={15} aria-hidden="true" /><span className={styles.detailActionLabel}>和 AI 讨论</span>
     </button>}
     {!topbar && <button type="button" className={styles.button} onClick={onRelated} aria-pressed={relatedOpen}><Network size={15} aria-hidden="true" />相关笔记</button>}
     <button type="button" className={styles.button} onClick={onEdit} aria-label="编辑笔记" title="编辑笔记">

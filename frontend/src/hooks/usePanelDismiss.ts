@@ -28,7 +28,7 @@ export function usePanelDismiss<T extends HTMLElement = HTMLElement>(
         : null;
     panelRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
         event.preventDefault();
         closeRef.current();
       }
@@ -37,7 +37,7 @@ export function usePanelDismiss<T extends HTMLElement = HTMLElement>(
       if (!panel) return;
       const items = Array.from(
         panel.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href], input:not([disabled]), [tabindex="0"]',
+          'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
         ),
       ).filter((item) => item.getClientRects().length > 0);
       const first = items[0];

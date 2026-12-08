@@ -1,6 +1,6 @@
 /*
 Input: 聊天消息、开场笔记上下文、单篇或多篇实际来源快照与旧版讨论笔记
-Output: 用统一品牌标识 AI 回答与历史开场，展示 Markdown 回答及可展开的真实来源快照
+Output: 用统一品牌标识 AI 回答与历史开场；绑定笔记已在屏上时不重复来源，仅在需要处保留当轮原文
 Pos: 前端聊天消息呈现组件
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -8,6 +8,7 @@ import React from 'react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ChevronRight } from 'lucide-react';
 import styles from './ChatMessage.module.scss';
 import { IRelatedNote, ISourceSnapshot } from '../types';
 import { noteReferenceDisplay } from '../utils/noteReference';
@@ -19,23 +20,25 @@ interface ChatMessageProps {
   content: string;
   sourceSnapshot?: ISourceSnapshot;
   sourceSnapshots?: ISourceSnapshot[];
+  sourceExcerpts?: boolean;
   relatedNotes?: IRelatedNote[];
   openingNote?: IRelatedNote;
+  /** Session-bound note. Its evidence is repeated only where the note itself is out of view. */
+  boundNoteId?: string;
+  /** The bound note is already open beside the conversation, so per-answer evidence is redundant. */
+  boundNoteVisible?: boolean;
   searchingNotes?: boolean;
   isLoading?: boolean;
 }
 
-const snapshotTimestampFormat = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23',
-});
-
-export default function ChatMessage({ role, content, sourceSnapshot, sourceSnapshots, relatedNotes, openingNote, isLoading }: ChatMessageProps) {
+export default function ChatMessage({ role, content, sourceSnapshot, sourceSnapshots, sourceExcerpts, relatedNotes, openingNote, boundNoteId, boundNoteVisible, isLoading }: ChatMessageProps) {
   const isUser = role === 'user';
   const discussionNote = !isUser && !sourceSnapshot && !sourceSnapshots?.length
     ? openingNote ?? relatedNotes?.find(note => note.matchType === 'care_source' && (note.noteId || note.id))
     : undefined;
   const snapshots = sourceSnapshots?.length ? sourceSnapshots : sourceSnapshot ? [sourceSnapshot] : [];
+
+  const sourceTextLabel = sourceExcerpts ? '本次使用的笔记摘录' : '本次使用的笔记原文';
 
   return (
     <div className={styles.messageWrapper}>
@@ -82,29 +85,45 @@ export default function ChatMessage({ role, content, sourceSnapshot, sourceSnaps
       )}
 
       {!isUser && snapshots.map((sourceSnapshot, index) => {
-        const sourceDisplay = noteReferenceDisplay(sourceSnapshot);
-        const date = new Date(sourceSnapshot.updatedAt);
-        const updatedAtLabel = Number.isNaN(date.getTime()) ? sourceSnapshot.updatedAt : `${snapshotTimestampFormat.format(date)}（UTC+08:00）`;
-        return (
-        <section key={`${sourceSnapshot.noteId}-${index}`} className={styles.sourceBasis} aria-label="本次回答依据">
-          <div className={styles.sourceBasisHeader}>本次回答依据</div>
-          <Link
-            href={`/notes?highlight=${encodeURIComponent(sourceSnapshot.noteId)}`}
-            className={styles.sourceNoteLink}
-          >
-            {sourceDisplay?.label}
-          </Link>
-          <div className={styles.sourceMetadata}>
-            <span>版本 {sourceSnapshot.revision}</span>
-            <span>更新于 <time dateTime={sourceSnapshot.updatedAt}>{updatedAtLabel}</time></span>
-          </div>
-          {sourceSnapshot.hasImages && <p className={styles.sourceLimitation}>仅使用文字内容，图片尚未识别。</p>}
+        const isBoundNote = !!boundNoteId && sourceSnapshot.noteId === boundNoteId;
+        const sourceDetails = (
           <details className={styles.sourceDetails}>
-            <summary>查看本次使用的笔记原文</summary>
-            <div className={styles.sourceText} role="region" aria-label="本次使用的笔记原文">
+            <summary>
+              <ChevronRight size={13} aria-hidden="true" />
+              查看{sourceTextLabel}
+            </summary>
+            <div className={styles.sourceText} role="region" aria-label={sourceTextLabel}>
               {sourceSnapshot.contentText}
             </div>
           </details>
+        );
+        const imageLimitation = sourceSnapshot.hasImages
+          ? <p className={styles.sourceLimitation}>仅使用文字内容，图片尚未识别。</p>
+          : null;
+
+        // 笔记就开在旁边：回答依据与笔记内容重复，只保留图片未被识别的必要提示。
+        if (isBoundNote && boundNoteVisible) {
+          return imageLimitation
+            ? <React.Fragment key={`${sourceSnapshot.noteId}-${index}`}>{imageLimitation}</React.Fragment>
+            : null;
+        }
+        // AI 对话页里笔记不在屏上：只保留一行可展开的当轮原文，不再重复标题与版本信息。
+        if (isBoundNote) {
+          return (
+            <div key={`${sourceSnapshot.noteId}-${index}`} className={styles.boundNoteSource}>
+              {sourceDetails}
+              {imageLimitation}
+            </div>
+          );
+        }
+
+        const sourceDisplay = noteReferenceDisplay(sourceSnapshot);
+        return (
+        <section key={`${sourceSnapshot.noteId}-${index}`} className={styles.sourceBasis} aria-label="本次回答依据">
+          <div className={styles.sourceBasisHeader}>本次回答依据</div>
+          <Link href={`/notes?highlight=${encodeURIComponent(sourceSnapshot.noteId)}`} className={styles.sourceNoteLink}>{sourceDisplay.label}</Link>
+          {imageLimitation}
+          {sourceDetails}
         </section>
       ); })}
 

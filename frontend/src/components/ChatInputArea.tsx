@@ -1,12 +1,12 @@
 /*
-Input: 聊天输入、发送状态、回调、情境输入提示和可选笔记建议
-Output: 输入优先的起始页或会话底部输入区，起始页建议独立滚动，保留错误提示、输入法和快捷键保护
+Input: 聊天输入、发送状态、回调、情境输入提示和可选的起始页建议
+Output: 普通新对话的标题和输入区位置稳定，单行输入框呈胶囊形，下方建议独立滚动
 Pos: frontend/src/components
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
 'use client';
 
-import React from 'react';
+import React, { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Loader2 } from 'lucide-react';
 import styles from '../app/chat/chat.module.scss';
 import { cn } from '@/lib/utils';
@@ -18,7 +18,9 @@ interface ChatInputAreaProps {
   onInputChange: (value: string) => void;
   onSend: () => void;
   centered?: boolean; // 当为空状态时，输入框垂直居中显示
+  stableOpening?: boolean;
   suggestionComponent?: React.ReactNode; // 输入区之后的可选笔记建议
+  suggestionLabel?: string;
   beforeComposer?: React.ReactNode;
   inputRef?: React.Ref<HTMLTextAreaElement>;
   placeholder?: string;
@@ -32,12 +34,47 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   onInputChange,
   onSend,
   centered = false,
+  stableOpening = false,
   suggestionComponent,
+  suggestionLabel = '笔记建议',
   beforeComposer,
   inputRef,
   placeholder = '输入您的问题...',
   title = '今天，想从哪里聊起？',
 }) => {
+  const usesOpeningLayout = centered && stableOpening;
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [multiline, setMultiline] = useState(false);
+  useImperativeHandle(inputRef, () => textareaRef.current!, []);
+
+  const measureOpeningInput = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    const contentHeight = textarea.scrollHeight;
+    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(textarea);
+    const singleLineHeight = Math.ceil(parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom));
+    textarea.style.height = `${contentHeight}px`;
+    setMultiline(contentHeight > singleLineHeight);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (usesOpeningLayout) measureOpeningInput();
+  }, [usesOpeningLayout, input, loading, placeholder, measureOpeningInput]);
+
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!usesOpeningLayout || !textarea || typeof ResizeObserver === 'undefined') return;
+    let width = textarea.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (textarea.offsetWidth === width) return;
+      width = textarea.offsetWidth;
+      measureOpeningInput();
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [usesOpeningLayout, measureOpeningInput]);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -57,6 +94,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   const containerClassName = cn(
     styles.inputContainer,
     centered && styles.inputContainerCentered,
+    usesOpeningLayout && styles.inputContainerStableOpening,
     "flex flex-col items-center transition-all duration-300"
   );
 
@@ -69,15 +107,15 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
         )}
 
         {beforeComposer}
-        <div className={styles.composer}>
+        <div className={cn(styles.composer, usesOpeningLayout && !multiline && styles.composerSingleLine)}>
           <textarea
-            ref={inputRef}
+            ref={textareaRef}
             className={styles.composerTextarea}
             aria-label="聊天消息"
             placeholder={loading ? "AI正在思考中..." : placeholder}
             value={input}
             onChange={(e) => onInputChange(e.target.value)}
-            onInput={handleInput}
+            onInput={usesOpeningLayout ? undefined : handleInput}
             onKeyDown={handleKeyDown}
             rows={1}
             disabled={loading}
@@ -103,7 +141,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
 
         {suggestionComponent && (
           <div className={styles.suggestionSlot} role={centered ? 'region' : undefined}
-            aria-label={centered ? '笔记建议' : undefined} tabIndex={centered ? 0 : undefined}>
+            aria-label={centered ? suggestionLabel : undefined} tabIndex={centered ? 0 : undefined}>
             {suggestionComponent}
           </div>
         )}

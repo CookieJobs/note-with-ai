@@ -207,6 +207,8 @@ describe('useChatStream', () => {
 
     expect(JSON.parse(mockAuthFetchFn.mock.calls[0][1].body)).toEqual({
       sourceNoteId: 'note-1',
+      requestId: expect.any(String),
+      title: session.title,
       messages: [{ role: 'assistant', content: '开场' }, { role: 'user', content: '怎么安排？' }],
     });
   });

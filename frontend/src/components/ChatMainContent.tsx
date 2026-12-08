@@ -1,6 +1,6 @@
 /*
-Input: 聊天消息、绑定笔记、开场来源、单篇或多篇来源快照与滚动恢复位置
-Output: 首问后将历史开场收为来源入口，保留真实消息、回答来源和返回位置
+Input: 聊天消息、绑定笔记、开场来源、来源快照、主动提问开场操作、侧栏嵌入与滚动恢复位置
+Output: 首问后将历史开场收为来源入口，保留真实消息、按屏上上下文裁减的回答来源和返回位置
 Pos: 聊天页主体消息容器
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -13,14 +13,17 @@ import { IMessage, IRelatedNote } from '../types';
 
 interface ChatMainContentProps {
   messages: IMessage[];
+  embedded?: boolean;
   isLoading?: boolean;
   scrollContainerRef?: React.RefObject<HTMLDivElement>;
   restoreScrollTop?: number;
   sourceNoteId?: string;
   openingNote?: IRelatedNote;
+  proactiveFirstAnswer?: boolean;
+  proactiveOpeningActions?: React.ReactNode;
 }
 
-const ChatMainContent: React.FC<ChatMainContentProps> = ({ messages, isLoading, scrollContainerRef, restoreScrollTop, sourceNoteId, openingNote }) => {
+const ChatMainContent: React.FC<ChatMainContentProps> = ({ messages, embedded, isLoading, scrollContainerRef, restoreScrollTop, sourceNoteId, openingNote, proactiveFirstAnswer, proactiveOpeningActions }) => {
   const safeMessages = useMemo(() => Array.isArray(messages) ? messages : [], [messages]);
   const ownScrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = scrollContainerRef ?? ownScrollContainerRef;
@@ -29,6 +32,11 @@ const ChatMainContent: React.FC<ChatMainContentProps> = ({ messages, isLoading, 
 
   // 自动滚动到底部
   const scrollToBottom = () => {
+    if (embedded && messagesContainerRef.current) {
+      const container = messagesContainerRef.current;
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
     if (messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ 
         behavior: 'smooth',
@@ -65,8 +73,9 @@ const ChatMainContent: React.FC<ChatMainContentProps> = ({ messages, isLoading, 
     return null;
   }
 
+  const Container = embedded ? 'div' : 'main';
   return (
-    <main className={styles.mainContent}>
+    <Container className={styles.mainContent}>
       <div className={styles.messagesContainer} ref={messagesContainerRef}>
         <div className={styles.contentWrapper}>
           <div className={`${styles.cardList} ${safeMessages.length === 0 ? styles.emptyCardList : ''}`}>
@@ -81,19 +90,24 @@ const ChatMainContent: React.FC<ChatMainContentProps> = ({ messages, isLoading, 
                   const keyBase = `${msg.role}-${(msg.content || '').slice(0, 20)}`;
                   const itemKey = `${keyBase}-${index}`; // 兜底避免完全相同内容导致key冲突
                   return (
-                    <ChatMessage 
-                      key={itemKey} 
-                      role={msg.role} 
-                      content={msg.content} 
-                      sourceSnapshot={msg.sourceSnapshot}
-                      sourceSnapshots={msg.sourceSnapshots}
-                      relatedNotes={msg.relatedNotes}
-                      openingNote={index === 0 && msg.role === 'assistant' && !msg.sourceSnapshot && sourceNoteId
-                        ? openingNote ?? { noteId: sourceNoteId, title: '' }
-                        : undefined}
-                      searchingNotes={msg.searchingNotes}
-                      isLoading={isLoading && index === safeMessages.length - 1}
-                    />
+                    <React.Fragment key={itemKey}>
+                      <ChatMessage
+                        role={msg.role}
+                        content={msg.content}
+                        sourceSnapshot={msg.sourceSnapshot}
+                        sourceSnapshots={msg.sourceSnapshots}
+                        sourceExcerpts={proactiveFirstAnswer && index === 2}
+                        boundNoteId={sourceNoteId}
+                        boundNoteVisible={embedded}
+                        relatedNotes={msg.relatedNotes}
+                        openingNote={index === 0 && msg.role === 'assistant' && !msg.sourceSnapshot && sourceNoteId
+                          ? openingNote ?? { noteId: sourceNoteId, title: '' }
+                          : undefined}
+                        searchingNotes={msg.searchingNotes}
+                        isLoading={isLoading && index === safeMessages.length - 1}
+                      />
+                      {index === 0 && proactiveOpeningActions}
+                    </React.Fragment>
                   );
                 })}
                 {/* 滚动锚点 */}
@@ -103,7 +117,7 @@ const ChatMainContent: React.FC<ChatMainContentProps> = ({ messages, isLoading, 
           </div>
         </div>
       </div>
-    </main>
+    </Container>
   );
 };
 

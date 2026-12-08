@@ -12,6 +12,7 @@ export interface ISourceSnapshot {
 export interface IMessage {
   role: 'user' | 'assistant';
   content: string;
+  noteTurnRequestId?: string;
   // Frontend specific extensions
   relatedNotes?: IRelatedNote[];
   searchingNotes?: boolean;

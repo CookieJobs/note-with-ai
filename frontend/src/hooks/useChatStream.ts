@@ -5,7 +5,10 @@ import { authFetch } from '../utils/auth';
 import { IChat, IMessage } from '../types';
 import { persistChatSessions, replaceSessionId } from './chatSessionStore';
 
+type QuestionTurn = { id: string; opening: string; retry: boolean };
+
 interface UseChatStreamReturn {
+  questionPreview: { sessionId: string; messages: IMessage[] } | null;
   loading: boolean;
   activeSessionId: string | null;
   errorSessionId: string | null;
@@ -20,7 +23,7 @@ interface UseChatStreamReturn {
     setSessions: React.Dispatch<React.SetStateAction<IChat[]>>,
     onAccepted?: () => void,
     retryOfRequestId?: string,
-    questionId?: string,
+    questionTurn?: QuestionTurn,
     onQuestionError?: (code: string, sessionId?: string) => void,
   ) => Promise<boolean>;
 }
@@ -56,10 +59,16 @@ type CommittedSessionPayload = IChat & {
   _id?: string;
 };
 
+export function noteTurnStorageKey(userId: string, sessionId: string) {
+  return `chat_note_turn_${userId}_${sessionId}`;
+}
+
 export const useChatStream = (
   onSessionIdChange?: (previousId: string, nextId: string) => void,
   ownerId?: string,
+  cacheCommittedHistory = true,
 ): UseChatStreamReturn => {
+  const [questionPreview, setQuestionPreview] = useState<UseChatStreamReturn['questionPreview']>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [retryableFailure, setRetryableFailure] = useState<{ sessionId: string; requestId: string; input: string } | null>(null);
@@ -81,7 +90,7 @@ export const useChatStream = (
     const currentOwner = owner.current;
     currentOwner.active = true;
     loadingRef.current = false;
-    setLoading(false); setActiveSessionId(null); setError(''); setErrorSessionId(null); setRetryableFailure(null);
+    setQuestionPreview(null); setLoading(false); setActiveSessionId(null); setError(''); setErrorSessionId(null); setRetryableFailure(null);
     return () => {
       currentOwner.active = false;
       abortControllerRef.current?.abort();
@@ -111,7 +120,7 @@ export const useChatStream = (
         ? withIdSynced.map((item) => (item.id === nextSessionId ? committedSession : item))
         : [committedSession, ...withIdSynced];
 
-      persistChatSessions(userId, updated);
+      if (cacheCommittedHistory) persistChatSessions(userId, updated);
       return updated;
     });
   };
@@ -124,7 +133,7 @@ export const useChatStream = (
     setSessions: React.Dispatch<React.SetStateAction<IChat[]>>,
     onAccepted?: () => void,
     retryOfRequestId?: string,
-    questionId?: string,
+    questionTurn?: QuestionTurn,
     onQuestionError?: (code: string, sessionId?: string) => void,
   ) => {
     if (loadingRef.current) {
@@ -142,6 +151,7 @@ export const useChatStream = (
       return false;
     }
 
+    const questionId = questionTurn?.id;
     const requestOwner = owner.current;
     const isCurrentOwner = () => requestOwner.active && owner.current === requestOwner;
 
@@ -155,13 +165,20 @@ export const useChatStream = (
 
     const turnKey = JSON.stringify([userId, questionId ?? currentSession.id, updatedMessages.length, input]);
     const isDiscovery = currentSession.sourceMode === 'multi_note_discovery';
-    const requestStorageKey = questionId ? `chat_question_turn_${userId}_${questionId}` : `chat_discovery_turn_${userId}_${currentSession.id}`;
+    const isBoundNote = !!currentSession.sourceNoteId && !questionId && !isDiscovery;
+    const rememberRequest = isDiscovery || questionId || isBoundNote;
+    const requestStorageKey = questionId ? `chat_question_turn_${userId}_${questionId}`
+      : isBoundNote ? noteTurnStorageKey(userId, currentSession.id) : `chat_discovery_turn_${userId}_${currentSession.id}`;
     let storedRequest: { key?: string; id?: string; retryOfRequestId?: string } = {};
     try { storedRequest = JSON.parse(sessionStorage.getItem(requestStorageKey) || '{}'); } catch {}
     const requestId = turnRequests.current.get(turnKey) || (storedRequest.key === turnKey ? storedRequest.id : undefined) || crypto.randomUUID();
     const effectiveRetryOf = retryOfRequestId || (storedRequest.key === turnKey ? storedRequest.retryOfRequestId : undefined);
-    if (isDiscovery || questionId) {
-      try { sessionStorage.setItem(requestStorageKey, JSON.stringify({ key: turnKey, id: requestId, retryOfRequestId: effectiveRetryOf })); } catch {}
+    if (rememberRequest) {
+      try {
+        sessionStorage.setItem(requestStorageKey, JSON.stringify({
+          key: turnKey, id: requestId, retryOfRequestId: effectiveRetryOf, ...(isBoundNote ? { input } : {}),
+        }));
+      } catch {}
     }
     turnRequests.current.set(turnKey, requestId);
 
@@ -200,16 +217,46 @@ export const useChatStream = (
     }, CHAT_TOTAL_TIMEOUT_MS);
     let finished = false;
 
+    const commit = (session: CommittedSessionPayload) => {
+      const nextId = session.id || session._id || effectiveSessionId;
+      applyCommittedSession(effectiveSessionId, session, userId, setSessions);
+      hasCommittedSession = true;
+      setRetryableFailure(null);
+      turnRequests.current.delete(turnKey);
+      if (rememberRequest) { try { sessionStorage.removeItem(requestStorageKey); } catch {} }
+      if (nextId !== effectiveSessionId) onSessionIdChange?.(effectiveSessionId, nextId);
+      effectiveSessionId = nextId;
+    };
+
     const streamOperation = async (): Promise<boolean> => {
+      if (questionTurn?.retry) {
+        const response = await authFetch(`/api/chat/proactive-question/${encodeURIComponent(questionTurn.id)}/answer-status?requestId=${encodeURIComponent(requestId)}`, {
+          signal: abortController.signal,
+        });
+        if (!response.ok) throw new Error('暂时无法确认首答是否已保存，请重试。');
+        const { data } = await response.json();
+        if (finished || !isCurrentOwner()) return false;
+        if (data?.status === 'committed' && data.session) {
+          commit(data.session);
+          return true;
+        }
+        if (data?.status === 'conflict' && typeof data.sessionId === 'string') {
+          onQuestionError?.('QUESTION_ALREADY_ANSWERED', data.sessionId);
+          throw new Error('这个问题已在另一段对话中回答。你的草稿已保留。');
+        }
+        if (data?.status === 'pending') throw new Error('首答仍在处理中，请稍后重试。');
+        if (data?.status !== 'uncommitted') throw new Error('暂时无法确认首答是否已保存，请重试。');
+      }
       const serverSessionId = currentSession.id.startsWith('local_') ? undefined : currentSession.id;
       const res = await authFetch('/api/chat', {
         method: 'POST',
         signal: abortController.signal,
         body: JSON.stringify({
-          messages: updatedMessages.map(({ sourceSnapshot: _sourceSnapshot, sourceSnapshots: _sourceSnapshots, ...message }) => message),
+          messages: updatedMessages.map(({ sourceSnapshot: _sourceSnapshot, sourceSnapshots: _sourceSnapshots, noteTurnRequestId: _noteTurnRequestId, ...message }) => message),
           sessionId: serverSessionId,
           ...(currentSession.sourceMode === 'multi_note_discovery' ? { requestId, ...(effectiveRetryOf ? { retryOfRequestId: effectiveRetryOf } : {}) } : {}),
           ...(questionId ? { questionId, requestId } : {}),
+          ...(isBoundNote ? { requestId, title: currentSession.title } : {}),
           sourceNoteId: currentSession.sourceNoteId,
         }),
       });
@@ -233,8 +280,15 @@ export const useChatStream = (
 
       // 先在 UI 中添加一个空的 assistant 消息占位
       const initialAssistantMessage: IMessage = { role: 'assistant', content: '' };
-      let currentMessages = [...updatedMessages, initialAssistantMessage];
-      updateSessionMessages(effectiveSessionId, currentMessages, userId);
+      const previewMessages: IMessage[] = questionTurn
+        ? [{ role: 'assistant', content: questionTurn.opening }, ...updatedMessages]
+        : updatedMessages;
+      const showReply = (message: IMessage) => {
+        const messages = [...previewMessages, message];
+        if (questionId) setQuestionPreview({ sessionId: effectiveSessionId, messages });
+        else updateSessionMessages(effectiveSessionId, messages, userId);
+      };
+      showReply(initialAssistantMessage);
 
       let buffer = '';
       let shouldStop = false;
@@ -275,26 +329,12 @@ export const useChatStream = (
             shouldStop = true;
             throw new Error(data.error);
           }
-          if (data.chunk && !hasCommittedSession) {
+          if (typeof data.chunk === 'string' && data.chunk && !hasCommittedSession) {
             // 每收到一个 chunk 立即更新 UI，实现真正的流式输出
             assistantReply += data.chunk;
-            currentMessages = [
-              ...updatedMessages,
-              { role: 'assistant', content: assistantReply }
-            ];
-            if (!questionId) updateSessionMessages(effectiveSessionId, currentMessages, userId);
+            showReply({ role: 'assistant', content: assistantReply });
           } else if (data.type === 'committed' && data.session && typeof data.session === 'object') {
-            const nextSession = data.session as CommittedSessionPayload;
-            const committedSessionId = nextSession.id || nextSession._id || effectiveSessionId;
-            applyCommittedSession(effectiveSessionId, nextSession, userId, setSessions);
-            hasCommittedSession = true;
-            setRetryableFailure(null);
-            turnRequests.current.delete(turnKey);
-            if (isDiscovery || questionId) { try { sessionStorage.removeItem(requestStorageKey); } catch {} }
-            if (committedSessionId !== effectiveSessionId) {
-              onSessionIdChange?.(effectiveSessionId, committedSessionId);
-            }
-            effectiveSessionId = committedSessionId;
+            commit(data.session as CommittedSessionPayload);
             shouldStop = true;
             break;
           }
@@ -332,11 +372,12 @@ export const useChatStream = (
         abortControllerRef.current = null;
         loadingRef.current = false;
       }
-      if (isCurrentOwner()) { setLoading(false); setActiveSessionId(null); }
+      if (isCurrentOwner()) { setQuestionPreview(null); setLoading(false); setActiveSessionId(null); }
     }
   };
 
   return {
+    questionPreview,
     loading,
     activeSessionId,
     errorSessionId,

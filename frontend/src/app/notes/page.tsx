@@ -1,6 +1,6 @@
 /*
 Input: 真实卡片列表、只读搜索/月历、highlight 来源、对话与主动提问来源标记、新建意图与持久工作区
-Output: 列表、笔记发现、阅读与编辑流程；列表搜索与详情操作接入固定顶栏，相关跳转保留原会话，返回经过未保存保护
+Output: 列表、笔记发现、阅读、侧栏讨论与编辑流程；保留来源返回与未保存保护
 Pos: notes 页面入口；修改时同步 ./README.md
 */
 'use client';
@@ -12,7 +12,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, PencilLine, Plus, Search, X } from 'lucide-react';
 import { getUser, isAuthenticated } from '../../utils/auth';
 import { noteReferenceDisplay } from '../../utils/noteReference';
-import { startNoteConversation } from '../../services/noteConversation';
 import { readChatSourceReturn, type ChatSourceReturn } from '../../utils/chatSourceReturn';
 import WorkspaceBackButton from '../../components/workspace/WorkspaceBackButton';
 import { useWorkspace } from '../../components/workspace/WorkspaceContext';
@@ -28,6 +27,9 @@ import { useNoteSearch } from './hooks/useNoteSearch';
 const NoteWorkspaceReader = dynamicComponent(() => import('./components/NoteWorkspaceReader'), { ssr: false, loading: () => <p role="status">正在加载阅读视图…</p> });
 const NoteWorkspaceEditor = dynamicComponent(() => import('./components/NoteWorkspaceEditor'), { ssr: false, loading: () => <p role="status">正在加载编辑器…</p> });
 const RelatedNotesDrawer = dynamicComponent(() => import('./components/RelatedNotesDrawer'), { ssr: false });
+const NoteDiscussionPanel = dynamicComponent(() => import('./components/NoteDiscussionPanel'), {
+  ssr: false, loading: () => <p role="status" className={styles.discussionLoading}>正在打开笔记讨论…</p>,
+});
 
 export const dynamic = 'force-dynamic';
 
@@ -41,11 +43,8 @@ function NotesContent() {
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const [discussing, setDiscussing] = useState(false);
-  const [discussionError, setDiscussionError] = useState('');
+  const [discussion, setDiscussion] = useState<{ owner: object; open: boolean } | null>(null);
   const [chatReturn, setChatReturn] = useState<ChatSourceReturn | null>(null);
-  const discussionRequest = useRef<object | null>(null);
-  const latestDiscussion = useRef<object | null>(null);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const deleteRef = useRef<HTMLDivElement>(null);
@@ -137,11 +136,13 @@ function NotesContent() {
   useEffect(() => {
     if (detail) setTopSearchOpen(false);
   }, [detail]);
-  const discussionOwner = useRef({ userId: user?.id, noteId: highlightId });
-  if (discussionOwner.current.userId !== user?.id || discussionOwner.current.noteId !== highlightId) {
-    // Returning to the same IDs starts a new source session, never reviving old work.
-    discussionOwner.current = { userId: user?.id, noteId: highlightId };
+  const detailOwner = useRef({ userId: user?.id, noteId: highlightId });
+  if (detailOwner.current.userId !== user?.id || detailOwner.current.noteId !== highlightId) {
+    detailOwner.current = { userId: user?.id, noteId: highlightId };
   }
+  const hasDiscussion = discussion?.owner === detailOwner.current;
+  const discussionOpen = hasDiscussion && discussion.open && !editorActive && !relatedId;
+  const closeDiscussion = () => setDiscussion(current => current && { ...current, open: false });
   const requestAction = workspace?.requestAction;
   const actSafely = useCallback((action: () => void) => { if (requestAction) requestAction(action); else action(); }, [requestAction]);
   const go = useCallback((href: string) => {
@@ -155,23 +156,13 @@ function NotesContent() {
     const origin = sessionReturn ? '&fromChat=' + encodeURIComponent(sessionReturn.sessionId) : '';
     go('/notes?highlight=' + encodeURIComponent(id) + origin);
   }, [go, sessionReturn]);
-  const discuss = async (note: Note) => {
-    if (discussionRequest.current || !user?.id) return;
-    const request = {};
-    const owner = discussionOwner.current;
-    discussionRequest.current = request;
-    latestDiscussion.current = request;
-    setDiscussing(true); setDiscussionError('');
-    const isCurrent = () => active.current && latestDiscussion.current === request && discussionOwner.current === owner && owner.noteId === note._id;
-    try {
-      const sessionId = await startNoteConversation(note._id, note.title);
-      // The person may have entered editing while binding was in flight.
-      if (isCurrent()) actSafely(() => { if (isCurrent()) router.push('/chat?session=' + encodeURIComponent(sessionId)); });
-    } catch (failure) {
-      if (isCurrent()) setDiscussionError('未能开始对话：' + (failure instanceof Error ? failure.message : '请稍后重试。'));
-    } finally {
-      if (discussionRequest.current === request) { discussionRequest.current = null; if (active.current) setDiscussing(false); }
-    }
+  const discuss = () => {
+    const owner = detailOwner.current;
+    actSafely(() => {
+      if (!active.current || detailOwner.current !== owner || !owner.userId) return;
+      setRelatedId(null);
+      setDiscussion({ owner, open: true });
+    });
   };
   useEffect(() => {
     if (!compose) return;
@@ -179,7 +170,6 @@ function NotesContent() {
   }, [compose]);
   useEffect(() => {
     setEditing(null); setRelatedId(null);
-    setDiscussionError('');
     if (detailRef.current) detailRef.current.scrollTop = 0;
   }, [highlightId]);
   const previousDetail = useRef(detail);
@@ -360,9 +350,9 @@ function NotesContent() {
               <NoteWorkspaceEditor key={'edit:' + user?.id + ':' + currentNote._id} mode="edit" note={currentNote} userId={user?.id ?? null} updateNote={updateFocusedNote} scrollRef={detailRef}
                 onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setError(''); }} />
               : <NoteWorkspaceReader key={currentNote._id} note={currentNote} relatedOpen={relatedId === currentNote._id}
-                onDiscuss={() => actSafely(() => { void discuss(currentNote); })} discussing={discussing}
-                onEdit={() => actSafely(() => setEditing(user?.id + ':' + currentNote._id))}
-                onRelated={() => setRelatedId((id) => id === currentNote._id ? null : currentNote._id)}
+                onDiscuss={discuss} discussionOpen={discussionOpen}
+                onEdit={() => actSafely(() => { closeDiscussion(); setEditing(user?.id + ':' + currentNote._id); })}
+                onRelated={() => { closeDiscussion(); setRelatedId(id => id === currentNote._id ? null : currentNote._id); }}
                 onDelete={(trigger) => actSafely(() => {
                   deleteReturnFocus.current = trigger ?? document.activeElement as HTMLElement | null;
                   setDeleteError(''); setPendingDelete(currentNote._id);
@@ -370,10 +360,12 @@ function NotesContent() {
             : focused.state?.status === 'missing' ? <p role="status" className={styles.empty}>原笔记已删除或当前账号无权查看。</p>
               : focused.state?.status === 'error' ? <div className={styles.error} role="alert">原笔记读取失败。<button type="button" className={styles.button} onClick={focused.retry}>重试</button></div>
                 : <p role="status" className={styles.empty}>正在读取原笔记…</p>}
-          {discussionError && <p role="alert" className={styles.error}>{discussionError}</p>}
         </div>
         </div>
       </section>}
+      {hasDiscussion && user?.id && currentNote && <NoteDiscussionPanel key={user.id + ':' + currentNote._id}
+        userId={user.id} noteId={currentNote._id} noteTitle={currentNote.title?.trim() || '无标题笔记'}
+        open={discussionOpen} onClose={closeDiscussion} onOpenChat={id => go('/chat?session=' + encodeURIComponent(id))} />}
       {relatedId && !editorActive && <RelatedNotesDrawer isOpen selectedNoteId={relatedId} onClose={() => setRelatedId(null)}
         allNotes={focusedNote ? [...notes, focusedNote] : notes} onRefreshRecommendCache={refreshSourceRecommendCache} onOpenNote={openNote} />}
       {pendingDelete && <div className={styles.modalBackdrop} onClick={() => { if (!deleting) setPendingDelete(null); }}>
@@ -394,8 +386,8 @@ function NotesContent() {
             <button type="button" className={styles.dangerButton} disabled={deleting} onClick={async () => {
               if (deleting) return;
               const id = pendingDelete; setDeleting(true); setDeleteError('');
-              const owner = discussionOwner.current;
-              const isCurrent = () => active.current && discussionOwner.current === owner && owner.noteId === id;
+              const owner = detailOwner.current;
+              const isCurrent = () => active.current && detailOwner.current === owner && owner.noteId === id;
               try {
                 await deleteNote(id);
                 setReadVersion(value => value + 1); workspace?.refreshNotesCalendar?.();
@@ -406,7 +398,7 @@ function NotesContent() {
               } finally {
                 if (active.current) {
                   setDeleting(false);
-                  if (discussionOwner.current !== owner) setPendingDelete(null);
+                  if (detailOwner.current !== owner) setPendingDelete(null);
                 }
               }
             }}>{deleting ? '删除中…' : '删除'}</button>

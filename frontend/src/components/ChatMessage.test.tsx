@@ -34,7 +34,7 @@ describe('ChatMessage answer sources', () => {
     hasImages: true,
   };
 
-  it('lets readers inspect the exact text and version used for an assistant answer', () => {
+  it('lets readers inspect the exact text used for an assistant answer', () => {
     render(<ChatMessage role="assistant" content="可以按周三的安排继续。" sourceSnapshot={sourceSnapshot} />);
 
     const basis = screen.getByRole('region', { name: '本次回答依据' });
@@ -42,11 +42,8 @@ describe('ChatMessage answer sources', () => {
       'href',
       '/notes?highlight=note%2F%E5%AD%A6%E4%B9%A0%20%2B%207',
     );
-    expect(within(basis).getByText('版本 7')).toBeInTheDocument();
-    expect(within(basis).getByText('2026/10/17 20:34:56.789（UTC+08:00）')).toHaveAttribute(
-      'datetime',
-      '2026-10-17T12:34:56.789Z',
-    );
+    expect(basis).not.toHaveTextContent('版本');
+    expect(basis).not.toHaveTextContent('UTC+08:00');
     expect(within(basis).getByText('仅使用文字内容，图片尚未识别。')).toBeInTheDocument();
     expect(within(basis).getByRole('region', { name: '本次使用的笔记原文' })).not.toBeVisible();
 
@@ -56,6 +53,48 @@ describe('ChatMessage answer sources', () => {
     expect(originalText).toBeVisible();
     expect(originalText.textContent).toBe('周三 20 分钟。\n\n**保留原样** <script>不能执行</script>\n不购买工具。');
     expect(originalText.querySelector('strong, script')).toBeNull();
+  });
+
+  it('shows no repeated note evidence while the bound note is open beside the discussion', () => {
+    render(
+      <ChatMessage role="assistant" content="这篇笔记讲了什么" sourceSnapshot={sourceSnapshot}
+        boundNoteId={sourceSnapshot.noteId} boundNoteVisible />,
+    );
+
+    expect(screen.queryByRole('region', { name: '本次回答依据' })).not.toBeInTheDocument();
+    expect(screen.queryByText('查看本次使用的笔记原文')).not.toBeInTheDocument();
+    expect(screen.queryByText('学习安排更新')).not.toBeInTheDocument();
+    expect(screen.queryByText(/版本/)).not.toBeInTheDocument();
+    // 图片尚未识别是回答本身的限制，仍然保留。
+    expect(screen.getByText('仅使用文字内容，图片尚未识别。')).toBeInTheDocument();
+  });
+
+  it('keeps one expandable source line in the chat tab without repeating the bound note title or version', () => {
+    render(
+      <ChatMessage role="assistant" content="这篇笔记讲了什么" sourceSnapshot={sourceSnapshot}
+        boundNoteId={sourceSnapshot.noteId} />,
+    );
+
+    expect(screen.queryByRole('region', { name: '本次回答依据' })).not.toBeInTheDocument();
+    expect(screen.queryByText('学习安排更新')).not.toBeInTheDocument();
+    expect(screen.queryByText(/版本/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('查看本次使用的笔记原文'));
+    expect(screen.getByRole('region', { name: '本次使用的笔记原文' })).toBeVisible();
+  });
+
+  it('still shows evidence for another note used by a bound conversation', () => {
+    const other = { ...sourceSnapshot, noteId: 'note/other', title: '另一篇笔记' };
+    render(
+      <ChatMessage role="assistant" content="对照着看" sourceSnapshot={other}
+        boundNoteId={sourceSnapshot.noteId} boundNoteVisible />,
+    );
+
+    const basis = screen.getByRole('region', { name: '本次回答依据' });
+    expect(within(basis).getByRole('link', { name: '另一篇笔记' })).toHaveAttribute(
+      'href',
+      '/notes?highlight=note%2Fother',
+    );
   });
 
   it('retains the saved snapshot when the discussion note changes', () => {
@@ -152,6 +191,7 @@ it('displays every per-turn discovery snapshot without converting it to a single
  expect(screen.getAllByRole('region',{name:'本次回答依据'})).toHaveLength(2);
  expect(screen.getByRole('link',{name:'第一篇'})).toHaveAttribute('href','/notes?highlight=n1');
  expect(screen.getByRole('link',{name:'第二篇'})).toHaveAttribute('href','/notes?highlight=n2');
- expect(screen.getByText('版本 5')).toBeInTheDocument();
+ expect(screen.queryByText(/版本/)).toBeNull();
+ expect(screen.queryByText(/UTC\+08:00/)).toBeNull();
  expect(screen.queryByText('AI 开场提问')).toBeNull();
 });
