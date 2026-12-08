@@ -17,6 +17,7 @@ import {
   type NoteWriteResult,
   type UpdateNoteInput,
 } from './NoteUpdateOrchestrator';
+import { withdrawQuestionWithStaleNoteBestEffort } from './proactiveQuestionStore';
 import { runProductionNoteEnrichmentTask } from './noteEnrichmentWorker';
 import { decodeNoteCursor, encodeNoteCursor, parseNotePageLimit } from './noteListCursor';
 import { meltOneFrostLayer } from './noteFrost';
@@ -112,7 +113,7 @@ class NoteService {
     if (!note) throw ErrorHandler.createNotFoundError('笔记不存在或无权限');
     if ((note as any).discoveryCreated) await fenceDiscoveryNoteTarget(userId, noteId);
     else await Note.deleteOne({ _id: noteId, userId });
-    await invalidateDiscoverySourceBestEffort(userId, noteId);
+    await Promise.all([invalidateDiscoverySourceBestEffort(userId, noteId), withdrawQuestionWithStaleNoteBestEffort(userId, noteId)]);
     await UserNoteTopicIndex.deleteOne({ userId, noteId });
     const remainingNotes = await Note.countDocuments({ userId });
     if (remainingNotes < 5) {

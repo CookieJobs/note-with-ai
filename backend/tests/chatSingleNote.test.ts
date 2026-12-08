@@ -121,6 +121,62 @@ describe('single-note chat server boundary', () => {
     assert.deepEqual(saved.messages[0].sourceSnapshot, sourceV1);
   });
 
+  it('replays a submitted first note turn after its response is lost', async () => {
+    const { Chat, Note, chatService, turnService, recall } = modules();
+    const saved = new Map<string, any>();
+    let modelCalls = 0;
+    mock.method(Chat, 'findOne', (filter: Record<string, any>) => {
+      const session = saved.get(String(filter._id));
+      return query(session?.messages.some((message: any) => message.noteTurnRequestId === filter['messages.noteTurnRequestId']) ? session : null);
+    });
+    mock.method(Chat.prototype, 'save', async function(this: any) {
+      saved.set(String(this._id), this.toObject());
+      return this;
+    });
+    mock.method(Note, 'findOne', async () => noteRecord());
+    mock.method(chatService, 'streamChat', async () => {
+      modelCalls += 1;
+      return (async function*() { yield '第一轮回答'; })();
+    });
+    mock.method(chatService, 'summarizeTitle', async () => '笔记讨论');
+    mock.method(recall, 'recallFromMessages', async () => []);
+    const input = { userId, sourceNoteId: noteId, requestId: 'note-first', messages: [{ role: 'user' as const, content: '第一问' }], onChunk: () => true };
+    const first = await turnService.streamAndCommit(input);
+    const replay = await turnService.streamAndCommit(input);
+    assert.equal(saved.size, 1);
+    assert.equal(String(first.session._id), String(replay.session._id));
+    assert.equal(replay.fullReply, '第一轮回答');
+    assert.equal(modelCalls, 1);
+    assert.equal(first.session.messages[1].sourceSnapshot.revision, 2);
+    await assert.rejects(turnService.streamAndCommit({ ...input, messages: [{ role: 'user', content: '错误地复用了标识' }] }), /提交|标识/);
+  });
+
+  it('rejects a stale note turn rather than replacing newer history', async () => {
+    const { Chat, Note, chatService, turnService, recall } = modules();
+    const previous = { role: 'assistant', content: '旧回答', sourceSnapshot: sourceV1 };
+    const existing = { _id: sessionId, sourceNoteId: noteId, messages: [previous], __v: 2 };
+    let saved = false;
+    mock.method(Chat, 'findOne', (filter: Record<string, any>) => query(filter['messages.noteTurnRequestId'] ? null : existing));
+    mock.method(Chat, 'findOneAndUpdate', async (filter: Record<string, any>, update: Record<string, any>) => {
+      assert.equal(filter.userId, userId);
+      assert.equal(filter.sourceNoteId, noteId);
+      assert.equal(filter.__v, 2);
+      if (saved) return null;
+      saved = true;
+      assert.equal(update.$inc.__v, 1);
+      return { ...existing, messages: [previous, ...update.$push.messages.$each] };
+    });
+    mock.method(Note, 'findOne', async () => noteRecord());
+    mock.method(chatService, 'streamChat', async () => (async function*() { yield '新回复'; })());
+    mock.method(chatService, 'summarizeTitle', async () => '讨论');
+    mock.method(recall, 'recallFromMessages', async () => []);
+    const input = { userId, sessionId, sourceNoteId: noteId, requestId: 'note-next', messages: [{ role: 'user' as const, content: '继续' }], onChunk: () => true };
+    const result = await turnService.streamAndCommit(input);
+    assert.equal(result.session.messages[0].sourceSnapshot.revision, 1);
+    assert.equal(result.session.messages[2].sourceSnapshot.revision, 2);
+    await assert.rejects(turnService.streamAndCommit({ ...input, requestId: 'stale' }), /对话已更新/);
+  });
+
   it('commits the actual per-turn source while retaining earlier answer versions', async () => {
     const { Chat, Note, chatService, turnService, recall } = modules();
     const previous = { role: 'assistant', content: '旧回答', sourceSnapshot: sourceV1 };

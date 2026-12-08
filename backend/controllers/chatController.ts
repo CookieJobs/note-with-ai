@@ -65,7 +65,7 @@ export const streamChat = async (req: Request, res: Response): Promise<void> => 
     }
   };
 
-  req.once('close', () => {
+  res.once('close', () => {
     clientClosed = true;
   });
 

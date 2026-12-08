@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseConfig } from '../config';
 
-const budget = {
+const pricingAndCaps = {
   NOTE_DISCOVERY_USER_DAILY_CNY: '0.5',
   NOTE_DISCOVERY_GLOBAL_DAILY_CNY: '10',
   NOTE_DISCOVERY_RUN_RESERVATION_CNY: '0.25',
@@ -13,6 +13,19 @@ const budget = {
   NOTE_DISCOVERY_PRICED_EMBEDDING_MODEL: 'nvidia/llama-nemotron-embed-vl-1b-v2:free',
   NOTE_DISCOVERY_EMBEDDING_CNY_PER_MILLION: '0',
 };
+const budget = { ...pricingAndCaps, AGENT_USAGE_LIMITS_DISABLED: 'false' };
+
+test('Agent usage limits are paused by default and can be explicitly enabled later', () => {
+  assert.equal(parseConfig({}).AGENT_USAGE_LIMITS_DISABLED, true);
+  assert.equal(parseConfig({ NODE_ENV: 'test', MONGODB_URI: 'mongodb://db.example.com/experiments' }).AGENT_USAGE_LIMITS_DISABLED, true);
+  assert.equal(parseConfig(budget).AGENT_USAGE_LIMITS_DISABLED, false);
+  const environment = {
+    ...budget, NOTE_DISCOVERY_ENABLED: 'true', AGENT_USAGE_LIMITS_DISABLED: 'true',
+    NOTE_DISCOVERY_USER_DAILY_CNY: '', NOTE_DISCOVERY_GLOBAL_DAILY_CNY: '', NOTE_DISCOVERY_RUN_RESERVATION_CNY: '',
+  };
+  assert.equal(parseConfig(environment).NOTE_DISCOVERY_RUNNABLE, true);
+  assert.equal(parseConfig({ ...environment, NOTE_DISCOVERY_MODEL_INPUT_CNY_PER_MILLION: '' }).NOTE_DISCOVERY_RUNNABLE, false);
+});
 
 test('the legacy local grant accepts only a valid id in development', () => {
   const owner = '507f1f77bcf86cd799439011';
@@ -30,7 +43,7 @@ test('discovery stays disabled by default even with complete pricing and caps', 
 });
 
 test('discovery refuses to run with any missing monetary cap or selected-provider price', () => {
-  for (const key of Object.keys(budget)) {
+  for (const key of Object.keys(pricingAndCaps)) {
     const config = parseConfig({
       ...budget,
       NOTE_DISCOVERY_ENABLED: 'true',

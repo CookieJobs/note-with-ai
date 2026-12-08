@@ -23,6 +23,7 @@ export interface DiscoveryAdmissionResult {
 }
 interface ScheduleOptions {
   enabled?: boolean;
+  ignoreUsageLimits?: boolean;
   now?: () => Date;
   store?: Pick<NoteDiscoveryWorkerStore, 'enqueue' | 'getActiveRun' | 'getLatestRun' | 'getRun' | 'cancelQueued' | 'cancelAutomaticRuns' | 'isCurrentFence'>;
   readLatest?: (userId: string) => Promise<DiscoveryWatermark | null>;
@@ -100,6 +101,7 @@ export class NoteDiscoveryScheduleService {
   private readonly store: NonNullable<ScheduleOptions['store']>;
   private readonly readLatest: NonNullable<ScheduleOptions['readLatest']>;
   private readonly debounce: number;
+  private readonly ignoreUsageLimits: boolean;
   private readonly autoDaily: number;
   private readonly autoHourly: number;
   private readonly manualDaily: number;
@@ -114,6 +116,7 @@ export class NoteDiscoveryScheduleService {
       return note ? { changedAt: note.updatedAt, noteId: note._id.toHexString(), revision: note.revision } : null;
     });
     this.debounce = bounded(options.debounceMs ?? config.NOTE_DISCOVERY_AUTO_DEBOUNCE_MS, DAY);
+    this.ignoreUsageLimits = options.ignoreUsageLimits ?? config.AGENT_USAGE_LIMITS_DISABLED;
     this.autoDaily = bounded(options.autoDailyLimit ?? config.NOTE_DISCOVERY_AUTO_DAILY_LIMIT, 1000);
     this.autoHourly = bounded(options.autoHourlyLimit ?? config.NOTE_DISCOVERY_AUTO_HOURLY_LIMIT, 1000);
     this.manualDaily = bounded(options.manualDailyLimit ?? config.NOTE_DISCOVERY_MANUAL_DAILY_LIMIT, 1000);
@@ -374,6 +377,7 @@ export class NoteDiscoveryScheduleService {
   }
 
   private eligibility(pref: Preference, trigger: DiscoveryTrigger, now: Date): Date | undefined {
+    if (this.ignoreUsageLimits) return undefined;
     const receipts = (pref.schedule?.admissions ?? []).filter((receipt) => receipt.trigger === trigger);
     const timestamp = now.getTime();
     const day = discoveryLocalDate(now, pref.timeZone);

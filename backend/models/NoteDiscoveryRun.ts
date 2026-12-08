@@ -82,6 +82,14 @@ export const NoteDiscoveryRun = (mongoose.models.NoteDiscoveryRun as mongoose.Mo
 
 // Dedicated collection keeps the active-run and idempotency indexes independent.
 const ProactiveQuestionRunSchema = NoteDiscoveryRunSchema.clone();
+// The discovery worker's retry and queue-promotion fields do not apply to daily proactive runs.
+ProactiveQuestionRunSchema.remove([
+  'retryCount', 'idempotencyAliases', 'promotedPendingRunIds', 'pendingWatermark', 'pendingIdempotencyKey',
+  'pendingAvailableAt', 'pendingTrigger',
+]);
+ProactiveQuestionRunSchema.removeIndex({ userId: 1, idempotencyAliases: 1 });
+ProactiveQuestionRunSchema.removeIndex({ userId: 1, promotedPendingRunIds: 1 });
+ProactiveQuestionRunSchema.removeIndex({ updatedAt: 1 });
 ProactiveQuestionRunSchema.add({
   outcomeReason: { type: String, maxlength: 64 },
   providerCalls: { type: [new mongoose.Schema({

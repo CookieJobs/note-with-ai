@@ -1,13 +1,15 @@
 import { getNoteDiscoveryRuntime } from './noteDiscoveryEnvironment';
-import { getProactiveQuestionRollout, hasProactiveQuestionAccess, nextProactiveQuestionAccount } from './proactiveQuestionRollout';
+import { config } from '../config';
+import { getProactiveQuestionRollout, hasProactiveQuestionAccess } from './proactiveQuestionRollout';
 import { ProactiveQuestionRun } from '../models/NoteDiscoveryRun';
 import NoteDiscoveryPreference from '../models/NoteDiscoveryPreference';
-import { ProactiveQuestionState, ProactiveQuestionSweep } from '../models/ProactiveQuestionState';
+import { PROACTIVE_QUESTION_LEASE_MS } from './proactiveQuestionStore';
+import { ProactiveQuestionState } from '../models/ProactiveQuestionState';
 import { isDiscoveryUserCleaningUp } from '../models/NoteDiscoveryCleanup';
 import { DEFAULT_DISCOVERY_TIME_ZONE } from '../types/noteDiscovery';
 import { discoveryLocalDate } from './noteDiscoveryScheduleService';
 import { discoveryCostMicros, noteDiscoveryBudgetService, type UsageResult } from './noteDiscoveryBudgetService';
-import { getRuntimeDiscoveryProvider } from './noteDiscoveryProvider';
+import { getRuntimeProactiveQuestionProvider } from './noteDiscoveryProvider';
 import { prepareForAccount, ProactiveQuestionDeferred, type ProactiveQuestionPublication } from './proactiveQuestionWorker';
 import { prepareProactiveQuestion, PROACTIVE_QUESTION_MAX_INPUT_TOKENS } from './proactiveQuestionAgent';
 import { AiUsageService, aiUsageService } from './aiUsageService';
@@ -15,7 +17,11 @@ import { DiscoverySourceError } from './noteDiscoveryEvidenceService';
 import type { ProactiveProviderCall } from '../types/noteDiscovery';
 import { logger } from '../utils/logger';
 
-const latestProbe = new Map<string, number>();
+import { claimProactiveQuestionProbe, claimProactiveQuestionProbeBatch } from './proactiveQuestionScheduling';
+import { recoverLegacyProactiveQuestionReservations } from './proactiveQuestionAccounting';
+
+const ACCOUNT_BATCH_SIZE = 8;
+const ACCOUNT_CONCURRENCY = 3;
 const technicalRejections = new Set(['context_limit', 'tool_limit', 'invalid_response', 'unread_evidence', 'unchecked_search']);
 
 function nextLocalDay(now: Date, zone: string) {
@@ -36,31 +42,35 @@ export async function tickProactiveQuestions(signal: AbortSignal) {
   const expired = await ProactiveQuestionRun.find({ status: 'running', leaseUntil: { $lte: now } })
     .select('_id').sort({ leaseUntil: 1 }).limit(10).lean();
   for (const run of expired) {
-    await ProactiveQuestionRun.updateOne({ _id: run._id, leaseUntil: { $lte: now } }, { $set: { cleanupRequested: true } });
+    const expiredRun = { _id: run._id, status: 'running', leaseUntil: { $lte: now } };
+    const fenced = await ProactiveQuestionRun.updateOne(expiredRun, { $set: { cleanupRequested: true } });
+    if (!fenced.matchedCount) continue;
     await noteDiscoveryBudgetService.recoverCleanupOperation('proactive_question', String(run._id), false);
-    await ProactiveQuestionRun.updateOne({ _id: run._id, leaseUntil: { $lte: now } }, {
+    await ProactiveQuestionRun.updateOne(expiredRun, {
       $set: { status: 'failed', finishedAt: now, outcomeReason: 'expired_lease' }, $unset: { cleanupRequested: 1 },
     });
   }
   if (signal.aborted) return;
+  await recoverLegacyProactiveQuestionReservations(signal).catch(() => {
+    logger.warn('主动提问历史预算回收失败，等待下一轮重试');
+  });
   const rollout = await getProactiveQuestionRollout();
-  if (!rollout.enabled) return;
-  const sweep = await ProactiveQuestionSweep.findById('account-scan').lean();
-  const account = await nextProactiveQuestionAccount(sweep?.after) ?? await nextProactiveQuestionAccount();
-  if (!account) return;
-  await ProactiveQuestionSweep.updateOne({ _id: 'account-scan' }, { $set: { after: account._id } }, { upsert: true });
-  const owner = String(account._id);
-  if ((latestProbe.get(owner) ?? 0) > now.getTime() - 30_000) return;
-  for (const [id, checkedAt] of latestProbe) {
-    if (checkedAt <= now.getTime() - 30_000) latestProbe.delete(id);
+  if (!rollout.enabled || signal.aborted) return;
+  const accounts = await claimProactiveQuestionProbeBatch(ACCOUNT_BATCH_SIZE);
+  let failure: unknown;
+  for (let offset = 0; offset < accounts.length && !signal.aborted; offset += ACCOUNT_CONCURRENCY) {
+    const results = await Promise.allSettled(accounts.slice(offset, offset + ACCOUNT_CONCURRENCY).map(async owner => {
+      if (!await claimProactiveQuestionProbe(owner, now)) return;
+      await runProactiveQuestionForAccount(owner, signal, { rolloutRevision: rollout.revision });
+    }));
+    failure ??= results.find((result): result is PromiseRejectedResult => result.status === 'rejected')?.reason;
   }
-  latestProbe.set(owner, now.getTime());
-  await runProactiveQuestionForAccount(owner, signal, { rolloutRevision: rollout.revision });
+  if (failure) throw failure;
 }
 
 export async function runProactiveQuestionForAccount(owner: string, signal: AbortSignal, options: {
   rolloutRevision?: number;
-  getProvider?: typeof getRuntimeDiscoveryProvider;
+  getProvider?: typeof getRuntimeProactiveQuestionProvider;
 } = {}) {
   const expectedRevision = options.rolloutRevision ?? (await getProactiveQuestionRollout()).revision;
   const eligible = async () => {
@@ -71,34 +81,70 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
   let awaitingPublication: { id: string; leaseToken: string } | undefined;
   let publication: ProactiveQuestionPublication | undefined;
   let publicationFailed = false;
-  const preparation = prepareForAccount(owner, { eligible, now: () => new Date(),
+  let stopRenewal = async () => {};
+  let lostLease: AbortSignal | undefined;
+  const preparation = prepareForAccount(owner, { eligible: async () => !lostLease?.aborted && await eligible(), now: () => new Date(),
     onPublication: result => { publication = result; }, prepare: async (_owner, now, claim) => {
-    const runtime = await getNoteDiscoveryRuntime();
-    const provider = await (options.getProvider ?? getRuntimeDiscoveryProvider)();
+    const limitsEnabled = !config.AGENT_USAGE_LIMITS_DISABLED;
+    const runtime = limitsEnabled ? await getNoteDiscoveryRuntime() : undefined;
+    const provider = await (options.getProvider ?? getRuntimeProactiveQuestionProvider)();
     const state = await ProactiveQuestionState.findOne({ owner }).lean();
     if (!provider) throw new ProactiveQuestionDeferred(new Date(Date.now() + 60_000), 'provider_unavailable');
     if (!state?.automaticEnabled || state.lease?.token !== claim.token) throw new Error('proactive_question_unavailable');
-    const preference = await NoteDiscoveryPreference.findOne({ userId: owner }).select('timeZone').lean();
+    const preference = limitsEnabled ? await NoteDiscoveryPreference.findOne({ userId: owner }).select('timeZone').lean() : null;
     const zone = preference?.timeZone ?? DEFAULT_DISCOVERY_TIME_ZONE;
+    const assertBillingCurrent = async () => {
+      if (!runtime) return;
+      const current = await getNoteDiscoveryRuntime();
+      if (!current.runnable || current.billingRevision !== runtime.billingRevision) {
+        throw new ProactiveQuestionDeferred(nextLocalDay(new Date(), zone), 'billing_changed');
+      }
+    };
     const day = discoveryLocalDate(new Date(), zone);
     const lease = state.lease;
     const fence = { userId: owner, leaseToken: lease.token, generation: 1 };
     const run = await ProactiveQuestionRun.create({
-      userId: owner, idempotencyKey: day, status: 'running', generation: 1,
+      userId: owner, idempotencyKey: limitsEnabled ? day : `claim:${claim.token}`, status: 'running', generation: 1,
       leaseToken: lease.token, leaseUntil: lease.expiresAt, watermark: { changedAt: now }, startedAt: new Date(),
     }).catch(error => {
       if ((error as { code?: number }).code !== 11000) throw error;
       return null;
     });
     if (!run) {
+      if (!limitsEnabled) throw new Error('proactive_question_run_in_progress');
       throw new ProactiveQuestionDeferred(nextLocalDay(new Date(), zone), 'daily_limit');
     }
     const runFence = { ...fence, runId: String(run._id) };
-    const runFilter = { _id: run._id, leaseToken: lease.token, status: 'running' };
-    const active = async () => await eligible() && !await isDiscoveryUserCleaningUp(owner)
+    const runFilter = { _id: run._id, leaseToken: lease.token, status: 'running', cleanupRequested: { $ne: true } };
+    const stateFilter = { owner, automaticEnabled: true, epoch: claim.epoch, changedVersion: claim.changedVersion,
+      'lease.token': claim.token, 'question.id': claim.currentQuestionId, questionSetVersion: claim.questionSetVersion };
+    let leaseUntil = lease.expiresAt;
+    const leaseLost = new AbortController();
+    lostLease = leaseLost.signal;
+    let renewing: Promise<void> | undefined;
+    const renew = async () => {
+      try {
+        const renewedAt = new Date();
+        const next = new Date(renewedAt.getTime() + PROACTIVE_QUESTION_LEASE_MS);
+        if (!await eligible()) { leaseLost.abort(); return; }
+        const operation = await ProactiveQuestionRun.updateOne({ ...runFilter, leaseUntil: { $gt: renewedAt } }, { $set: { leaseUntil: next } });
+        if (!operation.matchedCount) { leaseLost.abort(); return; }
+        const slot = await ProactiveQuestionState.updateOne({ ...stateFilter, 'lease.expiresAt': { $gt: renewedAt } },
+          { $set: { 'lease.expiresAt': next } });
+        if (slot.matchedCount) leaseUntil = next;
+        else leaseLost.abort();
+      } catch {
+        leaseLost.abort();
+      }
+    };
+    const heartbeat = setInterval(() => {
+      if (!renewing && !leaseLost.signal.aborted) renewing = renew().finally(() => { renewing = undefined; });
+    }, 30_000);
+    heartbeat.unref();
+    stopRenewal = async () => { clearInterval(heartbeat); await renewing; };
+    const active = async () => !leaseLost.signal.aborted && await eligible() && !await isDiscoveryUserCleaningUp(owner)
       && !!await ProactiveQuestionState.exists({
-        owner, automaticEnabled: true, epoch: state.epoch, changedVersion: state.changedVersion,
-        'lease.token': lease.token, 'lease.expiresAt': { $gt: new Date() },
+        ...stateFilter, 'lease.expiresAt': { $gt: new Date() },
       });
     let uncertain = false;
     let sent = false;
@@ -111,16 +157,18 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
         return {
           ...request,
           send: async agentSignal => {
-            const abort = AbortSignal.any([signal, agentSignal]);
+            const abort = AbortSignal.any([signal, agentSignal, leaseLost.signal]);
             totalInput += request.maxInputTokens;
-            if (totalInput > PROACTIVE_QUESTION_MAX_INPUT_TOKENS
+            if ((limitsEnabled && totalInput > PROACTIVE_QUESTION_MAX_INPUT_TOKENS)
               || abort.aborted || !await active()) throw new Error('proactive_question_run_cancelled');
-            const reservation = await noteDiscoveryBudgetService.reserve(String(run._id), owner, 1, {
+            await assertBillingCurrent();
+            const reservation = limitsEnabled ? await noteDiscoveryBudgetService.reserve(String(run._id), owner, 1, {
               provider: 'deepseek', model: provider.model,
               inputCnyPerMillion: provider.inputCnyPerMillion, outputCnyPerMillion: provider.outputCnyPerMillion,
               maxInputTokens: request.maxInputTokens, maxOutputTokens: args[1],
-            }, { signal: abort, deadline: lease.expiresAt }, 'proactive_question');
-            if (!reservation) {
+            }, { signal: abort, deadline: leaseUntil }, 'proactive_question') : null;
+            if (limitsEnabled && !reservation) {
+              await assertBillingCurrent();
               const tomorrowUtc = new Date();
               tomorrowUtc.setUTCHours(24, 0, 0, 0);
               throw new ProactiveQuestionDeferred(tomorrowUtc, 'budget_exhausted');
@@ -128,7 +176,9 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
             let delivery: 'not_sent' | 'delivery_unknown' | 'response_received' = 'not_sent';
             let usage: UsageResult = { kind: 'unknown', reason: 'unverified_usage' };
             try {
-              if (!await active() || !await noteDiscoveryBudgetService.isDispatchableReservation(runFence, reservation.id) || abort.aborted) {
+              await assertBillingCurrent();
+              if (!await active() || abort.aborted
+                  || (reservation && !await noteDiscoveryBudgetService.isDispatchableReservation(runFence, reservation.id))) {
                 throw new Error('proactive_question_run_cancelled');
               }
               const context = AiUsageService.newContext('proactive_question', owner);
@@ -137,10 +187,12 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
               };
               // Persist the attempt before dispatch so a killed worker still leaves an identifiable request.
               const recorded = await ProactiveQuestionRun.updateOne(runFilter, { $push: { providerCalls: call } });
-              if (!recorded.matchedCount) throw new Error('proactive_question_run_cancelled');
+              if (!recorded.matchedCount || !await active() || abort.aborted) throw new Error('proactive_question_run_cancelled');
+              await assertBillingCurrent();
               const recorder = aiUsageService.createStreamingRecorder(context, {
                 provider: 'deepseek', model: provider.model,
-                inputPriceCnyPerMillion: Number(provider.inputCnyPerMillion), outputPriceCnyPerMillion: Number(provider.outputCnyPerMillion),
+                inputPriceCnyPerMillion: provider.inputCnyPerMillion === undefined ? undefined : Number(provider.inputCnyPerMillion),
+                outputPriceCnyPerMillion: provider.outputCnyPerMillion === undefined ? undefined : Number(provider.outputCnyPerMillion),
               });
               delivery = 'delivery_unknown';
               sent = true;
@@ -162,7 +214,7 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
                   call.code = 'PROVIDER_HTTP_ERROR';
                 } else if (result.response === 'error' || result.response === 'length') {
                   call.phase = 'response';
-                  call.code = result.response === 'length' ? 'PROVIDER_OUTPUT_LIMIT' : 'PROVIDER_RESPONSE_INVALID';
+                  call.code = result.diagnostic?.code ?? (result.response === 'length' ? 'PROVIDER_OUTPUT_LIMIT' : 'PROVIDER_RESPONSE_INVALID');
                 }
               } else {
                 call.phase = result.diagnostic?.phase ?? 'transport';
@@ -176,33 +228,39 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
                 if (!update.matchedCount) warn('proactive_question_diagnostic_write_missed');
               }).catch(() => warn('proactive_question_diagnostic_write_failed'));
               const tokens = result.delivery === 'response_received' ? result.usage : null;
-              if (tokens) {
+              if (reservation && tokens) {
                 const cost = discoveryCostMicros(provider.inputCnyPerMillion, provider.outputCnyPerMillion, tokens.inputTokens, tokens.outputTokens);
                 if (cost !== null) usage = { kind: 'known', inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens, costCnyMicros: cost };
               }
               void (result.delivery === 'response_received' && (result.response === 'ok' || result.response === 'tools')
                 ? recorder.succeeded(tokens ?? undefined) : recorder.failed({ code: call.code ?? 'PROACTIVE_QUESTION_PROVIDER_FAILED' })).catch(() => {});
-              if (tokens && (tokens.inputTokens > request.maxInputTokens || tokens.outputTokens > args[1])) {
+              if (reservation && tokens && (tokens.inputTokens > request.maxInputTokens || tokens.outputTokens > args[1])) {
                 throw new Error('proactive_question_token_limit_exceeded');
               }
               return result;
             } finally {
-              uncertain = true;
-              if (delivery === 'not_sent') await noteDiscoveryBudgetService.releaseUnsent(runFence, reservation.id);
-              else await noteDiscoveryBudgetService.settle(reservation.id, 1, usage, delivery);
-              uncertain = false;
+              if (reservation) {
+                uncertain = true;
+                if (delivery === 'not_sent') await noteDiscoveryBudgetService.releaseUnsent(runFence, reservation.id);
+                else {
+                  await noteDiscoveryBudgetService.settle(reservation.id, 1, usage, delivery);
+                  // A lost fence can make settlement a no-op. Keep the run recoverable in that case.
+                  if (!await noteDiscoveryBudgetService.settledDelivery(runFence, reservation.id)) {
+                    throw new Error('proactive_question_settlement_pending');
+                  }
+                }
+                uncertain = false;
+              }
             }
           },
         };
       }, new Date());
-      const latestRuntime = await getNoteDiscoveryRuntime();
-      if (!latestRuntime.runnable || latestRuntime.billingRevision !== runtime.billingRevision) {
-        throw new ProactiveQuestionDeferred(nextLocalDay(new Date(), zone), 'billing_changed');
-      }
+      await assertBillingCurrent();
       if ('reason' in result) {
         outcomeReason = result.reason;
         if (technicalRejections.has(result.reason)) throw new Error('proactive_question_preparation_rejected');
       }
+      if (!await active()) throw new Error('proactive_question_run_cancelled');
       if (sent) awaitingPublication = { id: runFence.runId, leaseToken: lease.token };
       return result;
     } catch (error) {
@@ -213,6 +271,7 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
         : 'internal_error';
       throw error;
     } finally {
+      if (!awaitingPublication) await stopRenewal();
       if (!uncertain && !awaitingPublication) {
         if (!sent) await ProactiveQuestionRun.deleteOne({ _id: run._id, leaseToken: lease.token });
         else await ProactiveQuestionRun.updateOne(runFilter, {
@@ -227,12 +286,13 @@ export async function runProactiveQuestionForAccount(owner: string, signal: Abor
     publicationFailed = true;
     throw error;
   } finally {
+    await stopRenewal();
     if (awaitingPublication) {
       const { id, leaseToken } = awaitingPublication;
       const status = publicationFailed ? 'failed' : publication?.outcome === 'ready' ? 'completed'
         : publication ? 'no_result' : 'cancelled';
       const outcomeReason = publicationFailed ? 'publication_failed' : publication ? publication.reason : 'publication_stale';
-      await ProactiveQuestionRun.updateOne({ _id: id, leaseToken, status: 'running' }, {
+      await ProactiveQuestionRun.updateOne({ _id: id, leaseToken, status: 'running', cleanupRequested: { $ne: true } }, {
         $set: { status, finishedAt: new Date(), ...(outcomeReason ? { outcomeReason } : {}) },
       });
     }

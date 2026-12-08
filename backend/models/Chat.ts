@@ -1,6 +1,6 @@
 /*
-Input: 聊天消息、笔记来源绑定与主动提问首答
-Output: 保存会话绑定、回答来源快照与首答重放标识的 Chat 模型
+Input: 聊天消息、笔记来源绑定、讨论轮次与主动提问首答
+Output: 保存会话绑定、回答来源快照与重放标识的 Chat 模型
 Pos: 后端聊天数据模型
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -19,6 +19,7 @@ const SourceSnapshotSchema = new mongoose.Schema({
 const MessageSchema = new mongoose.Schema({
   role: { type: String, enum: ['user', 'assistant'], required: true },
   content: { type: String, required: true },
+  noteTurnRequestId: String,
   sourceSnapshot: { type: SourceSnapshotSchema, default: undefined },
   sourceSnapshots: { type: [SourceSnapshotSchema], default: undefined },
 });

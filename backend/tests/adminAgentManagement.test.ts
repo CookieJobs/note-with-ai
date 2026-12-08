@@ -128,7 +128,7 @@ test('Admin batches Agent access and audits private result review', noteDiscover
       const questionId = String(new Types.ObjectId());
       const evidence = [{ noteId: note.id, revision: 1, excerpt: '用户笔记原文不可投影' }];
       await ProactiveQuestionState.create({ owner: uid, question: { id: questionId, text: '生成的问题是什么？', whyNow: '原因',
-        topicKey: '主题', angle: '角度', evidence, expiresAt: new Date(Date.now() + 60_000) } });
+        topicKey: '主题', angle: '角度', evidence, checkedNoteVersions: [note.id + ':1'], expiresAt: new Date(Date.now() + 60_000) } });
       const projection = (await request('/results?kind=current', 'operator')).data;
       assert.equal(projection.items[0].id, questionId);
       assert(!JSON.stringify(projection).includes('生成的问题'));
@@ -138,6 +138,8 @@ test('Admin batches Agent access and audits private result review', noteDiscover
       const checked = await request('/review', 'owner', review);
       assert.equal(checked.status, 200);
       assert.equal(checked.data.title, '生成的问题是什么？');
+      assert.equal(checked.data.checkedSourceCount, 1);
+      assert(!JSON.stringify(checked.data).includes(note.id));
       assert(!JSON.stringify(checked.data).includes('用户笔记原文不可投影'));
 
       const run = await NoteDiscoveryRun.create({ userId: uid, idempotencyKey: 'fixture', watermark: { changedAt: new Date() },

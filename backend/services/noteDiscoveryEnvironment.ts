@@ -55,8 +55,19 @@ export async function getNoteDiscoveryRuntime() {
   }
   const modelsMatch = billing.model === models.model && billing.embeddingProvider === models.embeddingProvider
     && billing.embeddingModel === models.embeddingModel;
-  const configurationIssues = modelsMatch ? [] : [{ key: 'billingModels', reason: 'mismatch' as const }];
-  return { enabled, configured: modelsMatch, runnable: enabled && modelsMatch, configurationIssues, billing, billingRevision: setting.billingRevision };
+  const configurationIssues: Array<{ key: string; reason: 'missing' | 'mismatch' }> =
+    modelsMatch ? [] : [{ key: 'billingModels', reason: 'mismatch' }];
+  if (!config.AGENT_USAGE_LIMITS_DISABLED) {
+    for (const [key, value] of Object.entries({
+      NOTE_DISCOVERY_USER_DAILY_CNY: billing.userCapMicros,
+      NOTE_DISCOVERY_GLOBAL_DAILY_CNY: billing.globalCapMicros,
+      NOTE_DISCOVERY_RUN_RESERVATION_CNY: billing.attemptCapMicros,
+    })) {
+      if (value === undefined || !Number.isSafeInteger(value) || value <= 0) configurationIssues.push({ key, reason: 'missing' });
+    }
+  }
+  const configured = configurationIssues.length === 0;
+  return { enabled, configured, runnable: enabled && configured, configurationIssues, billing, billingRevision: setting.billingRevision };
 }
 
 export async function getNoteDiscoveryEnvironment() {
@@ -77,7 +88,7 @@ export async function getNoteDiscoveryBillingForm() {
   const generationMatches = billing.model === models.model;
   const embeddingMatches = billing.embeddingProvider === models.embeddingProvider && billing.embeddingModel === models.embeddingModel;
   return {
-    ...models, enabled,
+    ...models, enabled, usageLimitsEnabled: !config.AGENT_USAGE_LIMITS_DISABLED,
     values: {
       inputPrice: generationMatches ? price(billing.inputPrice) : '',
       outputPrice: generationMatches ? price(billing.outputPrice) : '',
@@ -97,14 +108,17 @@ export async function saveNoteDiscoveryBilling(input: unknown) {
   if (model !== models.model || embeddingProvider !== models.embeddingProvider || embeddingModel !== models.embeddingModel) {
     throw ErrorHandler.createValidationError('部署中的模型已变化，请重新打开表单后填写单价');
   }
-  if (inputPrice === undefined || outputPrice === undefined || embeddingPrice === undefined
-    || userDaily === undefined || globalDaily === undefined || reservation === undefined) {
-    throw ErrorHandler.createValidationError('请填写全部单价和预算');
+  if (inputPrice === undefined || outputPrice === undefined || embeddingPrice === undefined) {
+    throw ErrorHandler.createValidationError('请填写全部模型单价');
+  }
+  if (!config.AGENT_USAGE_LIMITS_DISABLED && (userDaily === undefined || globalDaily === undefined || reservation === undefined)) {
+    throw ErrorHandler.createValidationError('请填写全部预算上限');
   }
   if ([inputPrice, outputPrice, embeddingPrice].some((value) => value > Number.MAX_SAFE_INTEGER)) {
     throw ErrorHandler.createValidationError('单价超出可计费范围');
   }
-  if (reservation > userDaily || userDaily > globalDaily) {
+  if (!config.AGENT_USAGE_LIMITS_DISABLED && reservation !== undefined && userDaily !== undefined && globalDaily !== undefined
+      && (reservation > userDaily || userDaily > globalDaily)) {
     throw ErrorHandler.createValidationError('单次预留上限须小于或等于每用户每日上限，每用户每日上限须小于或等于全局每日上限');
   }
   if ((await getNoteDiscoveryRuntime()).enabled) throw ErrorHandler.createValidationError('请先关闭环境总开关，再修改计费与预算');

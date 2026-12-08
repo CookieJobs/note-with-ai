@@ -34,6 +34,7 @@ export interface INoteEnrichmentState {
 export interface IMessage {
   role: 'user' | 'assistant';
   content: string;
+  noteTurnRequestId?: string;
   sourceSnapshot?: ChatSourceSnapshot;
   sourceSnapshots?: ChatSourceSnapshot[];
 }

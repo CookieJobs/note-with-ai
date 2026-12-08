@@ -1,4 +1,5 @@
 import { getNoteDiscoveryRuntime } from './noteDiscoveryEnvironment';
+import { config } from '../config';
 import { isNoteDiscoveryAccessGranted } from './noteDiscoveryAccess';
 import { isDiscoveryUserCleaningUp } from '../models/NoteDiscoveryCleanup';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +32,7 @@ export type UsageResult =
 
 interface BudgetSettings {
   enabled: boolean;
+  ignoreUsageLimits?: boolean;
   billingRevision?: string;
   prices?: { model?: string; inputPrice?: number; outputPrice?: number };
   userCapMicros: number | undefined;
@@ -115,15 +117,18 @@ export class NoteDiscoveryBudgetService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  private async loadSettings(): Promise<BudgetSettings> {
+    return typeof this.settings === 'function' ? this.settings() : this.settings;
+  }
+
   async reserve(runId: string, userId: string, generation: number, estimate: CostEstimate, options?: ReserveOptions, operationKind: NonNullable<BudgetReservation['operationKind']> = 'discovery'): Promise<BudgetReservation | null> {
     if (options?.signal.aborted) return null;
-    const { enabled, userCapMicros, globalCapMicros, attemptCapMicros, prices, billingRevision } =
-      typeof this.settings === 'function' ? await this.settings() : this.settings;
-    if (!enabled || !nonnegativeInteger(userCapMicros) || userCapMicros === 0
-      || !nonnegativeInteger(globalCapMicros) || globalCapMicros === 0
-      || !nonnegativeInteger(attemptCapMicros) || attemptCapMicros === 0
-      || !Types.ObjectId.isValid(runId) || !Types.ObjectId.isValid(userId) || !nonnegativeInteger(generation)
+    const { enabled, ignoreUsageLimits, userCapMicros = 0, globalCapMicros = 0, attemptCapMicros = 0, prices, billingRevision } =
+      await this.loadSettings();
+    if (!enabled || !Types.ObjectId.isValid(runId) || !Types.ObjectId.isValid(userId) || !nonnegativeInteger(generation)
       || !estimate || !validIdentity(estimate.provider) || !validIdentity(estimate.model)) return null;
+    if (!ignoreUsageLimits && [userCapMicros, globalCapMicros, attemptCapMicros].some(cap =>
+      !nonnegativeInteger(cap) || cap === 0)) return null;
 
     if (prices && (estimate.model !== prices.model || estimate.inputCnyPerMillion !== prices.inputPrice
       || estimate.outputCnyPerMillion !== prices.outputPrice)) return null;
@@ -131,7 +136,7 @@ export class NoteDiscoveryBudgetService {
     const amount = discoveryCostMicros(
       estimate.inputCnyPerMillion, estimate.outputCnyPerMillion, estimate.maxInputTokens, estimate.maxOutputTokens,
     );
-    if (amount === null || amount > Math.min(userCapMicros, globalCapMicros, attemptCapMicros)) return null;
+    if (amount === null || (!ignoreUsageLimits && amount > Math.min(userCapMicros, globalCapMicros, attemptCapMicros))) return null;
     if (await isDiscoveryUserCleaningUp(userId)) return null;
     const createdAt = this.now();
     const owner = new Types.ObjectId(userId);
@@ -141,7 +146,7 @@ export class NoteDiscoveryBudgetService {
       recoveringGeneration: null, executionCancelled: { $ne: true },
       providerDeliveryUnknown: { $ne: true }, providerReservationId: null,
     }, { leaseUntil: 1, leaseToken: 1 }).lean();
-    if (!run?.leaseToken || !run.leaseUntil || await this.blocked()) return null;
+    if (!run?.leaseToken || !run.leaseUntil || (!ignoreUsageLimits && await this.blocked())) return null;
 
     const day = createdAt.toISOString().slice(0, 10);
     const reservation: BudgetReservation = {
@@ -170,10 +175,12 @@ export class NoteDiscoveryBudgetService {
     ] };
     const insertionDeadline = options ? new Date(Math.min(options.deadline.getTime(), run.leaseUntil.getTime())) : undefined;
     const added = await NoteDiscoveryBudget.findOneAndUpdate({
-      _id: day, blockedAt: { $exists: false },
+      _id: day, ...(!ignoreUsageLimits ? { blockedAt: { $exists: false } } : {}),
       $expr: { $and: [
-        { $lte: [{ $add: ['$spentTotalMicros', '$reservedTotalMicros'] }, globalCapMicros - amount] },
-        { $lte: [{ $add: [userSpent, userReserved] }, userCapMicros - amount] },
+        ...(!ignoreUsageLimits ? [
+          { $lte: [{ $add: ['$spentTotalMicros', '$reservedTotalMicros'] }, globalCapMicros - amount] },
+          { $lte: [{ $add: [userSpent, userReserved] }, userCapMicros - amount] },
+        ] : []),
         { $lt: [count, MAX_RESERVATIONS] },
         roomForReservation,
         // Do not insert behind the recovery scan if a timed-out worker goes away.
@@ -205,7 +212,7 @@ export class NoteDiscoveryBudgetService {
       leaseUntil: { $gt: this.now() }, recoveringGeneration: null,
       executionCancelled: { $ne: true }, providerDeliveryUnknown: { $ne: true }, providerReservationId: null,
     }).catch(() => { throw new DiscoveryReservationRecoveryError(); });
-    if (!stillCurrent || await this.blocked().catch(() => { throw new DiscoveryReservationRecoveryError(); })) {
+    if (!stillCurrent || (!ignoreUsageLimits && await this.blocked().catch(() => { throw new DiscoveryReservationRecoveryError(); }))) {
       await this.applySettlement(reservation, { kind: 'known', inputTokens: 0, outputTokens: 0, costCnyMicros: 0 }, 'not_sent')
         .catch(() => { throw new DiscoveryReservationRecoveryError(); });
       return null;
@@ -233,6 +240,21 @@ export class NoteDiscoveryBudgetService {
       }
     }
     if (remove) await model.deleteOne({ _id: operation._id, cleanupRequested: true });
+  }
+
+  /** A legacy proactive run can be terminal even if its reservation never settled. */
+  async recoverTerminalProactiveQuestionReservation(reservationId: string, now: Date): Promise<boolean> {
+    const reservation = await this.findReservation(reservationId);
+    if (!reservation || reservation.operationKind !== 'proactive_question' || reservation.state !== 'reserved'
+      || reservation.leaseUntil > now) return false;
+    const terminal = await ProactiveQuestionRun.exists({
+      _id: reservation.runId, userId: reservation.userId, generation: reservation.generation,
+      leaseToken: reservation.leaseToken, status: { $in: ['failed', 'cancelled'] }, cleanupRequested: { $ne: true },
+      $or: [{ leaseUntil: { $lte: now } }, { leaseUntil: null }],
+    });
+    if (!terminal) return false;
+    // Old attempts may have been dispatched. Preserve the shared cap using the unknown-delivery rule.
+    return this.applySettlement(reservation, { kind: 'unknown', reason: 'legacy terminal run' }, 'delivery_unknown');
   }
 
   /** Called by the independent worker; expired attempts are never retried. */
@@ -300,11 +322,9 @@ export class NoteDiscoveryBudgetService {
   async isDispatchableReservation(fence: DiscoveryRunFence, reservationId: string): Promise<boolean> {
     const reservation = await this.findReservation(reservationId);
     if (!reservation || !this.matchesFence(reservation, fence) || reservation.state !== 'reserved') return false;
-    if (typeof this.settings === 'function') {
-      const settings = await this.settings();
-      if (!settings.enabled || reservation.billingRevision !== settings.billingRevision) return false;
-    }
-    return !(await this.blocked());
+    const settings = await this.loadSettings();
+    if (typeof this.settings === 'function' && (!settings.enabled || reservation.billingRevision !== settings.billingRevision)) return false;
+    return settings.ignoreUsageLimits === true || !(await this.blocked());
   }
 
   async settledDelivery(fence: DiscoveryRunFence, reservationId: string): Promise<ProviderDeliveryDisposition | null> {
@@ -368,10 +388,11 @@ export class NoteDiscoveryBudgetService {
 
   private async applySettlement(
     reservation: BudgetReservation, usage: UsageResult, delivery: ProviderDeliveryDisposition,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { id, day, generation, reservedMicros, userId } = reservation;
     const reportedCost = usage?.kind === 'known' && nonnegativeInteger(usage.costCnyMicros) ? usage.costCnyMicros : null;
     const overrun = reportedCost !== null && reportedCost > reservedMicros;
+    const blockOnOverrun = overrun && !(await this.loadSettings()).ignoreUsageLimits;
     const validUsage = usage?.kind === 'known' && reportedCost !== null
       && nonnegativeInteger(usage.inputTokens) && usage.inputTokens <= reservation.maxInputTokens
       && nonnegativeInteger(usage.outputTokens) && usage.outputTokens <= reservation.maxOutputTokens;
@@ -395,16 +416,17 @@ export class NoteDiscoveryBudgetService {
             { $eq: ['$$attempt.id', id] }, { $mergeObjects: ['$$attempt', fields] }, '$$attempt',
           ] },
         } },
-        ...(overrun ? { blockedAt: { $ifNull: ['$blockedAt', fields.settledAt] } } : {}),
+        ...(blockOnOverrun ? { blockedAt: { $ifNull: ['$blockedAt', fields.settledAt] } } : {}),
       },
     }], { projection: { _id: 1 }, writeConcern }).lean();
-    if (result && overrun) {
+    if (result && blockOnOverrun) {
       logger.error(`Discovery budget blocked because a provider charge exceeded the reservation for ${day}`);
       throw new DiscoveryBudgetOverrunError();
     }
-    if (!result && overrun && (await this.findReservation(id))?.outcome === 'overrun') {
+    if (!result && blockOnOverrun && (await this.findReservation(id))?.outcome === 'overrun') {
       throw new DiscoveryBudgetOverrunError();
     }
+    return !!result;
   }
 }
 
@@ -412,6 +434,7 @@ export const noteDiscoveryBudgetService = new NoteDiscoveryBudgetService(async (
   const { runnable, billing, billingRevision } = await getNoteDiscoveryRuntime();
   return {
     enabled: runnable,
+    ignoreUsageLimits: config.AGENT_USAGE_LIMITS_DISABLED,
     userCapMicros: billing.userCapMicros,
     globalCapMicros: billing.globalCapMicros,
     attemptCapMicros: billing.attemptCapMicros,

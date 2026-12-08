@@ -154,7 +154,7 @@ test('Admin can persist and audit per-user trial access and cancel a queued run'
       const proactivePath = '/ai/proactive-question-status';
       const proactiveAccount = '/users/' + userId + '/proactive-question-access';
       const proactiveEnable = { enabled: true, reason: '验证主动提问后台开关' };
-      const { hasProactiveQuestionAccess, getProactiveQuestionRollout, nextProactiveQuestionAccount,
+      const { hasProactiveQuestionAccess, getProactiveQuestionRollout, findProactiveQuestionAccounts,
         recordProactiveQuestionWorkerHeartbeat } = await import('../services/proactiveQuestionRollout');
       const { default: chatRouter } = await import('../routes/chat');
       const customerApp = express().use('/chat', chatRouter).use(globalErrorHandler);
@@ -186,13 +186,13 @@ test('Admin can persist and audit per-user trial access and cancel a queued run'
         assert.equal((await request(proactiveAccount, 'viewer', grant)).status, 403);
         assert.deepEqual((await request(proactiveAccount, 'operator', grant)).data, { granted: true });
         assert.equal(await hasProactiveQuestionAccess(String(userId)), true);
-        assert.equal(String((await nextProactiveQuestionAccount())?._id), String(userId));
+        assert.equal(String((await findProactiveQuestionAccounts(1))[0]?._id), String(userId));
         assert.equal(await experience(), 'proactive');
         config.PROACTIVE_QUESTION_ACCOUNT_IDS.push(String(userId));
         try {
           await request(proactiveAccount, 'operator', { ...grant, granted: false });
           assert.equal(await hasProactiveQuestionAccess(String(userId)), false);
-          assert.equal(await nextProactiveQuestionAccount(), null);
+          assert.deepEqual(await findProactiveQuestionAccounts(1), []);
           assert.equal(await experience(), 'legacy');
         } finally {
           config.PROACTIVE_QUESTION_ACCOUNT_IDS.splice(config.PROACTIVE_QUESTION_ACCOUNT_IDS.indexOf(String(userId)), 1);

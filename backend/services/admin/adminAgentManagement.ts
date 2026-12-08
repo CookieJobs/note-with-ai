@@ -103,7 +103,7 @@ export async function listAgentRuns(input: { agent: AgentKind; id?: string; owne
 
 export async function getAgentAccountDiagnostics(agent: AgentKind, owner: string) {
   const latestRun = runModel(agent).findOne({ userId: owner }).sort({ createdAt: -1, _id: -1 })
-    .select('status failureCategory availableAt createdAt startedAt finishedAt').maxTimeMS(timeLimit).lean();
+    .select('status failureCategory outcomeReason availableAt createdAt startedAt finishedAt').maxTimeMS(timeLimit).lean();
   if (agent === 'note_discovery') {
     const [eligible, preference, last, candidate] = await Promise.all([
       isNoteDiscoveryAccessGranted(owner),
@@ -120,7 +120,7 @@ export async function getAgentAccountDiagnostics(agent: AgentKind, owner: string
   }
   const [eligible, state, last] = await Promise.all([
     hasProactiveQuestionAccess(owner),
-    ProactiveQuestionState.findOne({ owner }).select('automaticEnabled dueAt deferredReason failureCount lastOutcome question.expiresAt').lean(),
+    ProactiveQuestionState.findOne({ owner }).select('automaticEnabled dueAt deferredReason failureCount lastOutcome').lean(),
     latestRun,
   ]);
   const recorded = !state?.lastOutcome && last?.status === 'completed'
@@ -131,8 +131,8 @@ export async function getAgentAccountDiagnostics(agent: AgentKind, owner: string
   const lastOutcome = state?.lastOutcome ?? (recorded?.properties?.outcome === 'ready' ? 'ready'
     : ['no_result', 'suppressed'].includes(recorded?.properties?.outcome ?? '') ? 'no_result' : null);
   return { eligible, automaticEnabled: state?.automaticEnabled ?? true, last,
-    hasCandidate: !!state?.question && state.question.expiresAt.getTime() > Date.now(),
-    nextCheckAt: state?.dueAt ?? null, deferredReason: state?.deferredReason ?? last?.failureCategory ?? null,
+    hasCandidate: eligible && !!await visibleQuestion(owner),
+    nextCheckAt: state?.dueAt ?? null, deferredReason: state?.deferredReason ?? last?.outcomeReason ?? last?.failureCategory ?? null,
     inspected: !!state, failureCount: state?.failureCount ?? 0, lastOutcome };
 }
 
@@ -163,12 +163,25 @@ export async function listAgentResults(kind: ResultKind, page: number, owner?: s
     return pageOf(rows);
   }
   if (kind === 'current') {
-    const rows = await ProactiveQuestionState.find({
+    const rows = ProactiveQuestionState.find({
       ...(account ? { owner: account } : {}), automaticEnabled: true, 'question.expiresAt': { $gt: new Date() },
-    }).select('owner question.id question.expiresAt').sort({ 'question.id': -1, _id: -1 }).skip((page - 1) * pageSize)
-      .limit(pageSize + 1).maxTimeMS(timeLimit).lean();
-    return pageOf(rows.flatMap(row => row.question ? [{ id: row.question.id, owner: row.owner,
-      at: null, expiresAt: row.question.expiresAt, status: 'current' }] : []));
+    }).select('owner question.id').sort({ 'question.id': -1, _id: -1 }).maxTimeMS(timeLimit).lean().cursor();
+    const items = [];
+    let skipped = (page - 1) * pageSize;
+    try {
+      for await (const row of rows) {
+        const ownerId = String(row.owner);
+        if (!await hasProactiveQuestionAccess(ownerId)) continue;
+        const result = await visibleQuestion(ownerId);
+        if (!result || result.question.id !== row.question?.id) continue;
+        if (skipped > 0) { skipped--; continue; }
+        items.push({ id: result.question.id, owner: row.owner, at: null, expiresAt: result.question.expiresAt, status: 'current' });
+        if (items.length > pageSize) break;
+      }
+    } finally {
+      await rows.close();
+    }
+    return pageOf(items);
   }
   const rows = await Chat.find({ sourceMode: 'proactive_question', ...(account ? { userId: account } : {}) })
     .select('_id userId createdAt').sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize)
@@ -189,7 +202,9 @@ export async function getAgentResultContent(kind: ResultKind, id: string, owner:
   if (kind === 'current') {
     const item = await visibleQuestion(owner);
     if (!item || item.question.id !== id) throw unavailable();
-    return { title: item.question.text, paragraphs: [item.question.lead].filter(Boolean) };
+    const checked = item.question.checkedNoteVersions;
+    return { title: item.question.text, paragraphs: [item.question.lead].filter(Boolean),
+      ...(checked ? { checkedSourceCount: new Set(checked.map(source => source.split(':')[0])).size } : {}) };
   }
   const chat = await Chat.findOne({ _id: id, userId: owner, sourceMode: 'proactive_question' })
     .select('messages').slice('messages', 1).lean();
@@ -214,16 +229,42 @@ export async function getAgentResultMetrics(agent: AgentKind) {
     ]).option({ maxTimeMS: timeLimit });
     return counts ?? { prepared: 0, displayed: 0, continued: 0, saved: 0 };
   }
-  const rows = await ProductEvent.aggregate<{ _id: string; count: number }>([
-    { $match: { occurredAt: { $gte: since }, $or: [
-      { name: 'proactive_question_prepared', 'properties.outcome': 'ready' },
-      { name: 'proactive_question_visit', 'properties.displayed': true },
-      { name: 'proactive_question_answered' },
-      { name: 'proactive_question_feedback', 'properties.action': 'skip' },
-    ] } },
-    { $group: { _id: '$name', count: { $sum: 1 } } },
+  const [counts] = await ProductEvent.aggregate<Record<string, number | null>>([
+    { $match: { occurredAt: { $gte: since }, name: { $in: [
+      'proactive_question_prepared', 'proactive_question_visit', 'proactive_question_answered', 'proactive_question_feedback',
+    ] } } },
+    { $group: { _id: null,
+      prepared: { $sum: { $cond: [{ $eq: ['$properties.outcome', 'ready'] }, 1, 0] } },
+      noResult: { $sum: { $cond: [{ $eq: ['$properties.outcome', 'no_result'] }, 1, 0] } },
+      suppressed: { $sum: { $cond: [{ $eq: ['$properties.outcome', 'suppressed'] }, 1, 0] } },
+      visits: { $sum: { $cond: [{ $eq: [{ $type: '$properties.ready' }, 'bool'] }, 1, 0] } },
+      readyVisits: { $sum: { $cond: [{ $eq: ['$properties.ready', true] }, 1, 0] } },
+      visitsWithoutMaterial: { $sum: { $cond: [{ $and: [
+        { $eq: [{ $type: '$properties.ready' }, 'bool'] }, { $eq: ['$properties.hasMaterial', false] },
+      ] }, 1, 0] } },
+      displayed: { $sum: { $cond: [{ $eq: ['$properties.displayed', true] }, 1, 0] } },
+      answered: { $sum: { $cond: [{ $eq: ['$name', 'proactive_question_answered'] }, 1, 0] } },
+      corrected: { $sum: { $cond: [{ $eq: ['$properties.action', 'incorrect'] }, 1, 0] } },
+      resolved: { $sum: { $cond: [{ $eq: ['$properties.action', 'resolved'] }, 1, 0] } },
+      meanQueueMs: { $avg: '$properties.queueMs' },
+      meanReadMs: { $avg: '$properties.readMs' },
+    } },
+    { $project: { _id: 0 } },
   ]).option({ maxTimeMS: timeLimit });
-  const counts = new Map(rows.map(row => [row._id, row.count]));
-  return { prepared: counts.get('proactive_question_prepared') ?? 0, displayed: counts.get('proactive_question_visit') ?? 0,
-    answered: counts.get('proactive_question_answered') ?? 0, skipped: counts.get('proactive_question_feedback') ?? 0 };
+  const [cohort] = await ProductEvent.aggregate<{ exposedQuestions: number; answeredExposedQuestions: number }>([
+    { $match: { occurredAt: { $gte: since }, name: 'proactive_question_visit',
+      'properties.displayed': true, 'properties.questionId': { $type: 'string' } } },
+    { $group: { _id: { owner: '$userId', questionId: '$properties.questionId' }, firstSeen: { $min: '$occurredAt' } } },
+    { $lookup: {
+      from: Chat.collection.name, let: { owner: '$_id.owner', questionId: '$_id.questionId', firstSeen: '$firstSeen' },
+      pipeline: [{ $match: { sourceMode: 'proactive_question', $expr: { $and: [
+        { $eq: ['$userId', '$$owner'] }, { $eq: ['$questionId', '$$questionId'] },
+        { $gte: ['$createdAt', '$$firstSeen'] },
+      ] } } }, { $limit: 1 }, { $project: { _id: 1 } }], as: 'answer',
+    } },
+    { $group: { _id: null, exposedQuestions: { $sum: 1 },
+      answeredExposedQuestions: { $sum: { $size: '$answer' } } } },
+    { $project: { _id: 0 } },
+  ]).option({ maxTimeMS: timeLimit });
+  return { ...counts, ...cohort };
 }

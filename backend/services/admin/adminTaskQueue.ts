@@ -6,6 +6,7 @@ import { ProactiveQuestionState } from '../../models/ProactiveQuestionState';
 import User from '../../models/User';
 import { noteDiscoveryAccountFilter } from '../noteDiscoveryAccess';
 import { proactiveQuestionAccountFilter } from '../proactiveQuestionRollout';
+import { PROACTIVE_QUESTION_CAPACITY } from '../proactiveQuestionStore';
 
 type QueueAgent = 'note_discovery' | 'proactive_question' | 'inspiration';
 type QueueStatus = 'waiting' | 'scheduled' | 'running' | 'expired' | 'deferred' | 'holding_result';
@@ -49,10 +50,19 @@ export async function readAdminTaskQueue(input: { agent: QueueAgent; id?: string
       id: { $toString: '$_id' }, owner: '$userId', phase: 'run', leaseUntil: 1,
       status: { $cond: [{ $eq: ['$status', 'running'] }, runningStatus, queuedStatus] },
       nextAt: { $cond: [{ $eq: ['$status', 'queued'] }, '$availableAt', null] }, pendingAt: '$pendingAvailableAt',
-      reason: '$failureCategory',
+      reason: { $ifNull: ['$outcomeReason', '$failureCategory'] },
     } },
   ];
 
+  const availableQuestionExpirations = { $filter: {
+    input: { $concatArrays: [
+      [{ $ifNull: ['$question.expiresAt', null] }],
+      { $ifNull: ['$preparedQuestions.expiresAt', []] },
+      [{ $ifNull: ['$spareQuestion.expiresAt', null] }],
+    ] },
+    as: 'expiry', cond: { $gt: ['$$expiry', now] },
+  } };
+  const questionSlotsFull = { $gte: [{ $size: availableQuestionExpirations }, PROACTIVE_QUESTION_CAPACITY] };
   if (proactive) pipeline.push({ $unionWith: { coll: ProactiveQuestionState.collection.name, pipeline: [
     { $match: { ...byId, ...(owner ? { owner } : {}), automaticEnabled: true, dueAt: { $type: 'date' },
       $expr: { $gt: ['$changedVersion', '$scannedVersion'] } } },
@@ -61,10 +71,11 @@ export async function readAdminTaskQueue(input: { agent: QueueAgent; id?: string
       pipeline: [{ $match: { status: { $in: ['queued', 'running'] } } }, { $limit: 1 }, { $project: { _id: 1 } }], as: 'runs' } },
     { $match: { 'runs.0': { $exists: false } } },
     { $project: { id: { $toString: '$_id' }, owner: 1, phase: 'scan', reason: '$deferredReason', leaseUntil: '$lease.expiresAt',
-      nextAt: { $max: ['$dueAt', '$question.expiresAt'] },
+      nextAt: { $cond: [questionSlotsFull,
+        { $max: ['$dueAt', { $min: availableQuestionExpirations }] }, '$dueAt'] },
       status: { $switch: { branches: [
         { case: { $gt: ['$lease.expiresAt', now] }, then: 'running' },
-        { case: { $gt: ['$question.expiresAt', now] }, then: 'holding_result' },
+        { case: questionSlotsFull, then: 'holding_result' },
         { case: { $and: [{ $gt: ['$dueAt', now] }, { $or: [
           { $ne: [{ $ifNull: ['$deferredReason', null] }, null] }, { $gt: ['$failureCount', 0] },
         ] }] }, then: 'deferred' },

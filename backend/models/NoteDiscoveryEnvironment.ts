@@ -7,9 +7,9 @@ export interface NoteDiscoveryBilling {
   inputPrice: number;
   outputPrice: number;
   embeddingPrice: number;
-  userCapMicros: number;
-  globalCapMicros: number;
-  attemptCapMicros: number;
+  userCapMicros?: number;
+  globalCapMicros?: number;
+  attemptCapMicros?: number;
 }
 
 interface NoteDiscoveryEnvironmentSetting {
@@ -31,9 +31,9 @@ const schema = new mongoose.Schema<NoteDiscoveryEnvironmentSetting>({
       inputPrice: { type: Number, required: true },
       outputPrice: { type: Number, required: true },
       embeddingPrice: { type: Number, required: true },
-      userCapMicros: { type: Number, required: true },
-      globalCapMicros: { type: Number, required: true },
-      attemptCapMicros: { type: Number, required: true },
+      userCapMicros: Number,
+      globalCapMicros: Number,
+      attemptCapMicros: Number,
     }, { _id: false }),
     default: undefined,
   },

@@ -3,6 +3,8 @@ import type { PreparedQuestion } from './proactiveQuestionStore';
 import { DiscoverySourceError, resolveDiscoveryEvidence } from './noteDiscoveryEvidenceService';
 
 export async function resolveProactiveQuestionEvidence(owner: string, question: PreparedQuestion) {
+  // Only the server can put an old feedback record into this mode.
+  if (question.savedTextOnly === true) return { evidence: [], notes: [], answers: [] };
   const notes = await resolveDiscoveryEvidence(owner, question.evidence);
   const answers = await Promise.all((question.answerEvidence ?? []).map(async item => {
     const chat = await Chat.findOne({ _id: item.sessionId, userId: owner, sourceMode: 'proactive_question' })

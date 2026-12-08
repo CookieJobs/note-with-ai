@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ProactiveQuestionState } from '../models/ProactiveQuestionState';
 import { DiscoverySourceError, readDiscoverySource } from './noteDiscoveryEvidenceService';
 import Chat from '../models/Chat';
@@ -15,6 +16,7 @@ import type { ChatSourceSnapshot } from '../types/chatSource';
 type SaveSessionOptions = {
   sourceNoteId?: string;
   trustedSourceSnapshots?: boolean;
+  noteTurn?: { requestId?: string; baseVersion?: number };
 };
 
 type PreparedChatTurn = {
@@ -30,6 +32,7 @@ function cleanMessages(messages: IMessage[], trusted = false): IMessage[] {
   return messages
     .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
     .map(m => ({ role: m.role, content: m.content.trim(),
+      ...(trusted && m.role === 'user' && m.noteTurnRequestId ? { noteTurnRequestId: m.noteTurnRequestId } : {}),
       ...(trusted && m.role === 'assistant' && m.sourceSnapshot ? { sourceSnapshot: m.sourceSnapshot } : {}),
       ...(trusted && m.role === 'assistant' && m.sourceSnapshots ? { sourceSnapshots: m.sourceSnapshots } : {}),
     }));
@@ -48,6 +51,10 @@ type ChatSessionRecord = {
 type ChatSessionSource = ChatSessionRecord & {
   toObject?: () => Record<string, unknown>;
 };
+
+function firstNoteTurnSessionId(userId: string, noteId: string, requestId: string): string {
+  return createHash('sha256').update(JSON.stringify(['note-discussion', userId, noteId.toLowerCase(), requestId])).digest('hex').slice(0, 24);
+}
 
 function normalizeRelatedNotes(relatedNotes?: unknown): IRelatedNote[] | undefined {
   if (!Array.isArray(relatedNotes)) return undefined;
@@ -120,6 +127,21 @@ class ChatService {
     return session as unknown as IChat;
   }
 
+  async replayNoteTurn(userId: string, sourceNoteId: string, requestId: string, sessionId: string | undefined, submitted: IMessage | undefined) {
+    if (submitted?.role !== 'user' || !submitted.content.trim()) return null;
+    const id = sessionId ?? firstNoteTurnSessionId(userId, sourceNoteId, requestId);
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    const session = await Chat.findOne({ _id: id, userId, sourceNoteId, 'messages.noteTurnRequestId': requestId }).lean();
+    if (!session) return null;
+    const index = session.messages.findIndex(message => message.noteTurnRequestId === requestId);
+    const question = session.messages[index];
+    const reply = session.messages[index + 1];
+    if (question?.content !== submitted.content.trim() || reply?.role !== 'assistant') {
+      throw ErrorHandler.createValidationError('该提交标识已用于另一条消息');
+    }
+    return { fullReply: reply.content, session: this.formatSession(session as unknown as ChatSessionRecord) };
+  }
+
   /** Resolve the persisted binding before any model call. Client history cannot rewrite sourced answers. */
   async prepareTurn(userId: string, messages: IMessage[], sessionId?: string, sourceNoteId?: string): Promise<PreparedChatTurn> {
     const session = sessionId ? await this.getOwnedSession(userId, sessionId) : undefined;
@@ -163,9 +185,8 @@ class ChatService {
     return {
       sourceNoteId: boundNoteId,
       sourceSnapshot,
-      messages: session
-        ? [...cleanMessages(session.messages, true), { role: 'user', content: lastMessage.content.trim() }]
-        : cleanMessages(messages),
+      baseVersion: session?.__v ?? 0,
+      messages: [...cleanMessages(session?.messages ?? [], true), { role: 'user', content: lastMessage.content.trim() }],
     };
   }
 
@@ -206,7 +227,25 @@ class ChatService {
     if (cleanedRelatedNotes) updateData.relatedNotes = cleanedRelatedNotes;
     if (options.sourceNoteId) updateData.sourceNoteId = options.sourceNoteId;
 
-    if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
+    const noteTurn = options.trustedSourceSnapshots && options.sourceNoteId ? options.noteTurn : undefined;
+    if (noteTurn?.requestId) {
+      const question = cleanedMessages[cleanedMessages.length - 2];
+      if (question?.role === 'user') question.noteTurnRequestId = noteTurn.requestId;
+    }
+    if (noteTurn && sessionId) {
+      const version = noteTurn.baseVersion ?? 0;
+      chat = await Chat.findOneAndUpdate({
+        _id: sessionId,
+        userId,
+        sourceNoteId: options.sourceNoteId,
+        ...(version ? { __v: version } : { $or: [{ __v: 0 }, { __v: { $exists: false } }] }),
+      }, {
+        $push: { messages: { $each: cleanedMessages.slice(-2) } },
+        $set: { updatedAt: updateData.updatedAt, ...(title ? { title } : {}), ...(cleanedRelatedNotes ? { relatedNotes: cleanedRelatedNotes } : {}) },
+        $inc: { __v: 1 },
+      }, { new: true, runValidators: true });
+      if (!chat) throw ErrorHandler.createValidationError('对话已更新，请重试发送');
+    } else if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
       // Update existing session
       // Ensure ownership by including userId in query
       chat = await Chat.findOneAndUpdate(
@@ -229,6 +268,7 @@ class ChatService {
     } else {
       // Create new session
       chat = new Chat({
+        ...(noteTurn?.requestId && options.sourceNoteId ? { _id: firstNoteTurnSessionId(userId, options.sourceNoteId, noteTurn.requestId) } : {}),
         userId,
         messages: cleanedMessages,
         title: title || '新对话',
@@ -265,9 +305,15 @@ class ChatService {
       throw ErrorHandler.createNotFoundError('会话不存在或无权限删除');
     }
     if (result.sourceMode === 'proactive_question') {
-      await ProactiveQuestionState.updateOne({ owner: userId, 'question.answerEvidence.sessionId': sessionId }, {
-        $unset: { question: 1 },
-      });
+      await Promise.all([
+        ...['question', 'replacement.question', 'spareQuestion'].map(slot =>
+          ProactiveQuestionState.updateOne({ owner: userId, [slot + '.answerEvidence.sessionId']: sessionId }, {
+            $unset: { [slot]: 1 }, $inc: { questionSetVersion: 1 },
+          })),
+        ProactiveQuestionState.updateOne({ owner: userId, 'preparedQuestions.answerEvidence.sessionId': sessionId }, {
+          $pull: { preparedQuestions: { 'answerEvidence.sessionId': sessionId } }, $inc: { questionSetVersion: 1 },
+        }),
+      ]);
       await ProactiveQuestionState.updateOne({ owner: userId }, {
         $inc: { changedVersion: 1 }, $set: { dueAt: new Date(Date.now() + 120_000) },
       });

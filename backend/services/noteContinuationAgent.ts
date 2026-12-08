@@ -187,8 +187,8 @@ export class NoteContinuationAgent {
           const replies = result.message.tool_calls.map(call => ({ role: 'tool' as const, tool_call_id: call.id, content: omitted }));
           messages.push(...replies);
           const next = configureTurn();
-          const remainingInput = this.limits.maxInputTokens - this.inputUsed;
-          const remainingOutput = this.limits.maxOutputTokens - this.outputUsed;
+          const remainingInput = config.AGENT_USAGE_LIMITS_DISABLED ? Infinity : this.limits.maxInputTokens - this.inputUsed;
+          const remainingOutput = this.remainingOutputTokens();
           if (remainingOutput < 1) throw new DiscoveryExecutionError('limit_exceeded');
           for (const [index, output] of outputs.entries()) {
             replies[index].content = JSON.stringify(output);
@@ -260,15 +260,21 @@ export class NoteContinuationAgent {
     return result;
   }
 
+  private remainingOutputTokens() {
+    return this.limits.maxOutputTokens - (config.AGENT_USAGE_LIMITS_DISABLED ? 0 : this.outputUsed);
+  }
+
   private async request(
     provider: DiscoveryProvider, messages: DiscoveryMessage[],
     tools: DiscoveryToolOptions,
     boundary: () => Promise<boolean>, signal: AbortSignal, deadline: Date, dispatch: () => void,
   ) {
-    const maxOutputTokens = this.limits.maxOutputTokens - this.outputUsed;
+    const maxOutputTokens = this.remainingOutputTokens();
     if (this.modelCalls >= this.limits.maxModelCalls || maxOutputTokens < 1) throw new DiscoveryExecutionError('limit_exceeded');
     const prepared = provider.prepare(messages, maxOutputTokens, tools);
-    if (prepared.maxInputTokens > this.limits.maxInputTokens - this.inputUsed) throw new DiscoveryExecutionError('limit_exceeded');
+    if (!config.AGENT_USAGE_LIMITS_DISABLED && prepared.maxInputTokens > this.limits.maxInputTokens - this.inputUsed) {
+      throw new DiscoveryExecutionError('limit_exceeded');
+    }
     if (!await boundary()) return null;
     const { runId, userId, generation } = this.fence;
     const reservation = await this.budget.reserve(runId, userId, generation, {

@@ -327,3 +327,18 @@ describe('buildChatModelMessages', () => {
     assert.throws(() => context.buildChatModelMessages([{ role: 'user', content: '问'.repeat(24001) }]), (error) => appError(error, 'CHAT_CONTEXT_TOO_LONG', 400));
   });
 });
+
+
+it('describes the actual multi-note evidence packet and distinguishes first-answer excerpts', () => {
+  const messages: IMessage[] = [{ role: 'assistant', content: '你还想做管理吗？' }, { role: 'user', content: '我还在想。' }];
+  const sources = [{ noteId, title: '带新人', contentText: '我喜欢帮别人成长。', revision: 1,
+    updatedAt: '2026-11-20T00:00:00.000Z', hasImages: false }];
+  const firstAnswer = context.buildChatModelMessages(messages, undefined, sources, []);
+  assert.match(firstAnswer[0].content, /multi_note_data/);
+  assert.match(firstAnswer[0].content, /引用片段/);
+  assert.doesNotMatch(firstAnswer[0].content, /single_note_data/);
+  assert.deepEqual(JSON.parse(firstAnswer[firstAnswer.length - 2].content), { type: 'multi_note_data', sources, priorAnswers: [] });
+  assert.deepEqual(firstAnswer[firstAnswer.length - 1], messages[1]);
+  const followUp = context.buildChatModelMessages(messages, undefined, sources);
+  assert.doesNotMatch(followUp[0].content, /本轮笔记资料为核验过的引用片段/);
+});

@@ -6,7 +6,7 @@ Note: 一旦我被更新，务必更新我的开头注释，以及所属的文�
 */
 // backend/routes/chat.ts
 import express from 'express';
-import { getCurrentProactiveQuestion, getProactiveQuestionEvidence, getProactiveQuestionPreferences, recordProactiveQuestionVisit, revokeProactiveQuestionFeedback, submitProactiveQuestionFeedback, updateProactiveQuestionPreference } from '../controllers/proactiveQuestionController';
+import { getCurrentProactiveQuestion, getProactiveQuestionAnswerStatus, getProactiveQuestionEvidence, getProactiveQuestionPreferences, recordProactiveQuestionVisit, restoreProactiveQuestion, revokeProactiveQuestionFeedback, submitProactiveQuestionFeedback, updateProactiveQuestionPreference } from '../controllers/proactiveQuestionController';
 import { 
   saveChatSession, 
   getChatSessions, 
@@ -27,7 +27,9 @@ router.get('/proactive-question/preferences', authenticateToken, asyncHandler(ge
 router.patch('/proactive-question/preferences', authenticateToken, asyncHandler(updateProactiveQuestionPreference));
 router.post('/proactive-question/:questionId/feedback', authenticateToken, asyncHandler(submitProactiveQuestionFeedback));
 router.delete('/proactive-question/feedback/:feedbackId', authenticateToken, asyncHandler(revokeProactiveQuestionFeedback));
+router.post('/proactive-question/restore', authenticateToken, asyncHandler(restoreProactiveQuestion));
 router.get('/proactive-question/current', authenticateToken, asyncHandler(getCurrentProactiveQuestion));
+router.get('/proactive-question/:questionId/answer-status', authenticateToken, asyncHandler(getProactiveQuestionAnswerStatus));
 router.get('/proactive-question/:questionId/evidence', authenticateToken, asyncHandler(getProactiveQuestionEvidence));
 
 // 保存聊天记录

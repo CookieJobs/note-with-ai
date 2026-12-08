@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isObjectIdOrHexString } from 'mongoose';
 import { MAX_DISCOVERY_EVIDENCE_ITEMS, type EvidenceDto, type EvidenceInput } from '../types/noteDiscovery';
-import { loadChatNoteSource } from './chatNoteContextService';
+import { loadChatNoteSource, normalizeSavedChatNote } from './chatNoteContextService';
 
 export const discoveryEvidenceInputSchema = z.strictObject({
   noteId: z.string().regex(/^[a-f\d]{24}$/i),
@@ -25,12 +25,21 @@ export async function readDiscoverySource(userId: string, noteId: string): Promi
   try {
     return await loadChatNoteSource(userId, noteId);
   } catch (error) {
-    const code = (error as { details?: { code?: string } }).details?.code;
-    if (code === 'CHAT_SOURCE_TOO_LONG') throw new DiscoverySourceError('too_large');
-    if (code === 'CHAT_SOURCE_UNAVAILABLE') throw new DiscoverySourceError('unavailable');
-    if (code === 'CHAT_SOURCE_EMPTY' || code === 'CHAT_SOURCE_IMAGES_ONLY') throw new DiscoverySourceError('unreadable');
-    throw new DiscoverySourceError('read_failed');
+    throw discoverySourceError(error);
   }
+}
+
+export function discoverySourceFromSavedNote(note: Parameters<typeof normalizeSavedChatNote>[0]): DiscoverySource {
+  try { return normalizeSavedChatNote(note); }
+  catch (error) { throw discoverySourceError(error); }
+}
+
+function discoverySourceError(error: unknown): DiscoverySourceError {
+  const code = (error as { details?: { code?: string } }).details?.code;
+  if (code === 'CHAT_SOURCE_TOO_LONG') return new DiscoverySourceError('too_large');
+  if (code === 'CHAT_SOURCE_UNAVAILABLE') return new DiscoverySourceError('unavailable');
+  if (code === 'CHAT_SOURCE_EMPTY' || code === 'CHAT_SOURCE_IMAGES_ONLY') return new DiscoverySourceError('unreadable');
+  return new DiscoverySourceError('read_failed');
 }
 
 /** Select the first exact occurrence containing readable characters outside image-marker ranges. */

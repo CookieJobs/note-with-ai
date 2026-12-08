@@ -37,14 +37,14 @@ export async function getAdminProactiveQuestionStatus(now = new Date()) {
   const [rollout, billing] = await Promise.all([getProactiveQuestionRollout(), getNoteDiscoveryEnvironment()]);
   return {
     enabled: rollout.enabled,
-    billingReady: billing.runnable,
+    billingReady: config.AGENT_USAGE_LIMITS_DISABLED || billing.runnable,
     workerOnline: !!rollout.workerSeenAt && now.getTime() - rollout.workerSeenAt.getTime() < 60_000,
     workerSeenAt: rollout.workerSeenAt,
   };
 }
 
 export async function setAdminProactiveQuestionEnabled(enabled: boolean) {
-  if (enabled && !(await getNoteDiscoveryEnvironment()).runnable) {
+  if (enabled && !config.AGENT_USAGE_LIMITS_DISABLED && !(await getNoteDiscoveryEnvironment()).runnable) {
     throw ErrorHandler.createValidationError('请先开启笔记发现的共享计费环境');
   }
   await settings.updateOne({ _id: singleton }, { $set: { enabled }, $inc: { revision: 1 } },
@@ -75,9 +75,9 @@ export async function hasProactiveQuestionAccess(id: string) {
   return isObjectIdOrHexString(id) && !!await User.exists({ ...proactiveQuestionAccountFilter(), _id: id });
 }
 
-export async function nextProactiveQuestionAccount(after?: Types.ObjectId | null) {
-  return User.findOne({ ...proactiveQuestionAccountFilter(), ...(after ? { _id: { $gt: after } } : {}) })
-    .sort({ _id: 1 }).select('_id').lean<{ _id: Types.ObjectId } | null>();
+export async function findProactiveQuestionAccounts(limit: number, after?: Types.ObjectId | null) {
+  return User.find({ ...proactiveQuestionAccountFilter(), ...(after ? { _id: { $gt: after } } : {}) })
+    .sort({ _id: 1 }).limit(limit).select('_id').lean<{ _id: Types.ObjectId }[]>();
 }
 
 export async function getAdminProactiveQuestionAccess(id: string) {
@@ -99,8 +99,8 @@ export async function setAdminProactiveQuestionAccess(id: string, granted: boole
   }
   if (!granted) await ProactiveQuestionState.updateOne({ owner: id }, {
     $inc: { epoch: 1 },
-    $set: { inputHash: null },
-    $unset: { lease: 1, answerLease: 1, question: 1, dueAt: 1 },
+    $set: { inputHash: null, preparedQuestions: [] },
+    $unset: { lease: 1, answerLease: 1, question: 1, replacement: 1, spareQuestion: 1, refillForQuestionId: 1, dueAt: 1 },
   }, { writeConcern });
   return { granted };
 }

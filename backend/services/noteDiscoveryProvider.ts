@@ -40,12 +40,13 @@ interface ProviderBody {
 
 type KnownUsage = { [Key in keyof ProviderUsage]: number };
 type TransportDiagnostic = { phase: NonNullable<ProactiveProviderCall['phase']>; code: string };
+export const UNADVERTISED_DISCOVERY_TOOL = 'PROVIDER_UNADVERTISED_TOOL';
 type ProviderResult =
   | { delivery: 'not_sent' | 'delivery_unknown'; diagnostic?: TransportDiagnostic }
   | ({ delivery: 'response_received'; usage: KnownUsage | null; httpStatus?: number } & (
     | { response: 'ok'; content: string }
     | { response: 'tools'; message: FunctionCallMessage; arguments: Record<string, unknown>[] }
-    | { response: 'retryable_error' | 'error' | 'length' }
+    | { response: 'retryable_error' | 'error' | 'length'; diagnostic?: TransportDiagnostic }
   ));
 
 export type DiscoveryProviderTransport = (request: {
@@ -153,13 +154,15 @@ function parseFunctionCalls(message: Record<string, unknown>, names: ReadonlySet
   return { message: assistant, arguments: parsedArguments };
 }
 
-export function createDiscoveryProvider(prices: Prices, transport = transportOnce) {
+export function createDiscoveryProvider(prices: Prices, transport = transportOnce, requirePricing = true) {
   const { model, key, inputCnyPerMillion, outputCnyPerMillion } = prices;
-  if (!compatibleModels.has(model) || prices.pricedModel !== model || !key?.trim()
-    || /\s/.test(key) || discoveryCostMicros(inputCnyPerMillion, outputCnyPerMillion, 1, 1) === null) return null;
+  const priced = prices.pricedModel === model && discoveryCostMicros(inputCnyPerMillion, outputCnyPerMillion, 1, 1) !== null;
+  if (!compatibleModels.has(model) || !key?.trim() || /\s/.test(key) || (requirePricing && !priced)) return null;
 
   return {
-    model, inputCnyPerMillion, outputCnyPerMillion,
+    model,
+    inputCnyPerMillion: priced ? inputCnyPerMillion : undefined,
+    outputCnyPerMillion: priced ? outputCnyPerMillion : undefined,
     prepare(messages: readonly DiscoveryMessage[], maxOutputTokens: number, options?: DiscoveryToolOptions) {
       if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 4000) {
         throw new Error('invalid_discovery_output_limit');
@@ -202,6 +205,14 @@ export function createDiscoveryProvider(prices: Prices, transport = transportOnc
           const message = object(choice?.message);
           if (message?.role === 'assistant' && message.server_tool_calls == null) {
             if (choice?.finish_reason === 'tool_calls' && body.tool_choice === 'auto') {
+              const toolCalls = message.tool_calls;
+              if (Array.isArray(toolCalls) && toolCalls.some(call => {
+                const name = object(object(call)?.function)?.name;
+                return typeof name === 'string' && !names.has(name);
+              })) {
+                return { delivery: 'response_received', usage, response: 'error',
+                  diagnostic: { phase: 'response', code: UNADVERTISED_DISCOVERY_TOOL } };
+              }
               const calls = parseFunctionCalls(message, names, previousIds);
               if (calls) return { delivery: 'response_received', usage, response: 'tools', ...calls };
             }
@@ -239,4 +250,16 @@ export async function getRuntimeDiscoveryProvider(): Promise<DiscoveryProvider |
     inputCnyPerMillion: billing.inputPrice,
     outputCnyPerMillion: billing.outputPrice,
   });
+}
+
+export async function getRuntimeProactiveQuestionProvider(): Promise<DiscoveryProvider | null> {
+  if (!config.AGENT_USAGE_LIMITS_DISABLED) return getRuntimeDiscoveryProvider();
+  const { billing } = await getNoteDiscoveryRuntime();
+  return createDiscoveryProvider({
+    key: config.DEEPSEEK_API_KEY,
+    model: config.NOTE_DISCOVERY_MODEL,
+    pricedModel: billing.model,
+    inputCnyPerMillion: billing.inputPrice,
+    outputCnyPerMillion: billing.outputPrice,
+  }, undefined, false);
 }

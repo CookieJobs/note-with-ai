@@ -56,8 +56,17 @@ class ChatTurnCommitService {
     if (questionId) {
       return answerProactiveQuestion({ userId, questionId, requestId, sessionId, sourceNoteId, messages, onChunk });
     }
+    const submitted = messages[messages.length - 1];
+    const replayNoteTurn = () => sourceNoteId && requestId
+      ? chatService.replayNoteTurn(userId, sourceNoteId, requestId, sessionId, submitted)
+      : null;
+    const noteReplay = await replayNoteTurn();
+    if (noteReplay) {
+      if (!onChunk(noteReplay.fullReply)) throw new Error('CHAT_STREAM_ABORTED');
+      return noteReplay;
+    }
     if (retryOfRequestId) requestId = discoveryRetryRequestId(retryOfRequestId);
-    if (sessionId && requestId) {
+    if (sessionId && requestId && !sourceNoteId) {
       const replay = await noteDiscoveryConversationService.replayExisting(userId, sessionId, requestId, retryOfRequestId ? messages : undefined);
       if (replay) {
         if (!onChunk(replay.fullReply)) throw new Error('CHAT_STREAM_ABORTED');
@@ -107,6 +116,9 @@ class ChatTurnCommitService {
     if (aborted) {
       return Promise.reject(new Error('CHAT_STREAM_ABORTED'));
     }
+    if (prepared.sourceNoteId && !fullReply.trim()) {
+      throw ErrorHandler.createValidationError('这次没有收到回答，请重试');
+    }
 
     const finalMessages: IMessage[] = [...messages, { role: 'assistant', content: fullReply,
       ...(prepared.sourceMode === 'proactive_question' && prepared.sourceSnapshots?.length ? { sourceSnapshots: prepared.sourceSnapshots } : {}),
@@ -146,14 +158,18 @@ class ChatTurnCommitService {
     const [nextTitle, relatedNotes] = await Promise.race([enrichment, enrichmentDeadline]);
     if (enrichmentTimer) clearTimeout(enrichmentTimer);
 
-    const savedSession = await chatService.saveSession(
-      userId,
-      sessionId,
-      finalMessages,
-      nextTitle || title,
-      relatedNotes,
-      { sourceNoteId: prepared.sourceNoteId, trustedSourceSnapshots: true },
-    );
+    let savedSession: Awaited<ReturnType<typeof chatService.saveSession>>;
+    try {
+      savedSession = await chatService.saveSession(
+        userId, sessionId, finalMessages, nextTitle || title, relatedNotes,
+        { sourceNoteId: prepared.sourceNoteId, trustedSourceSnapshots: true,
+          ...(prepared.sourceNoteId ? { noteTurn: { requestId, baseVersion: prepared.baseVersion } } : {}) },
+      );
+    } catch (error) {
+      const replay = await replayNoteTurn();
+      if (replay) return replay;
+      throw error;
+    }
     trackProductEventBestEffort({ name: 'chat_turn_committed', userId, source: 'server', properties: {} });
 
     return {

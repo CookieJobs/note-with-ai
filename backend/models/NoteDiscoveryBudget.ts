@@ -79,6 +79,7 @@ const NoteDiscoveryBudgetSchema = new mongoose.Schema<DiscoveryBudgetRecord>({
 }, { versionKey: false });
 
 NoteDiscoveryBudgetSchema.index({ 'reservations.runId': 1 });
+NoteDiscoveryBudgetSchema.index({ 'reservations.operationKind': 1, 'reservations.state': 1, 'reservations.leaseUntil': 1 });
 NoteDiscoveryBudgetSchema.index({ blockedAt: 1 }, { sparse: true });
 
 export const NoteDiscoveryBudget = (mongoose.models.NoteDiscoveryBudget as mongoose.Model<DiscoveryBudgetRecord>)

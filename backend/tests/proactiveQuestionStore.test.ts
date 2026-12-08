@@ -1,9 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Types } from 'mongoose';
+import { randomUUID } from 'node:crypto';
+import { config } from '../config';
 import { connectNoteDiscoveryTestMongo, noteDiscoveryMongoTestOptions } from './noteDiscoveryTestMongo';
 import { ProactiveQuestionState } from '../models/ProactiveQuestionState';
 import { claimProactiveQuestion, completeProactiveQuestion, readPreparedQuestion } from '../services/proactiveQuestionStore';
+
+test('local experiments claim a quota-deferred question without skipping other delays', noteDiscoveryMongoTestOptions, async () => {
+  const cleanup = await connectNoteDiscoveryTestMongo('worker');
+  const previous = config.AGENT_USAGE_LIMITS_DISABLED;
+  try {
+    const now = new Date('2026-11-28T01:00:00Z');
+    const [quota, unavailable] = await ProactiveQuestionState.create(['daily_limit', 'provider_unavailable'].map(deferredReason => ({
+      owner: new Types.ObjectId(), changedVersion: 1, dueAt: new Date(now.getTime() + 60_000), deferredReason,
+    })));
+    assert.equal(await claimProactiveQuestion(String(quota.owner), now), null);
+    config.AGENT_USAGE_LIMITS_DISABLED = true;
+    assert.ok(await claimProactiveQuestion(String(quota.owner), now));
+    assert.equal(await claimProactiveQuestion(String(quota.owner), now), null);
+    assert.equal(await claimProactiveQuestion(String(unavailable.owner), now), null);
+  } finally {
+    config.AGENT_USAGE_LIMITS_DISABLED = previous;
+    await cleanup();
+  }
+});
 
 test('offline preparation elects one worker and exposes the saved question only to its owner', noteDiscoveryMongoTestOptions, async () => {
   const cleanup = await connectNoteDiscoveryTestMongo('worker');
@@ -172,9 +193,83 @@ test('background reconciliation prepares from saved notes without a page visit',
       const missingEvidence = await fetch(url.replace(/current$/, unknownId + '/evidence'), { headers });
       assert.equal(missingEvidence.status, 404);
       assert.deepEqual(await ProactiveQuestionState.findOne({ owner }).lean(), before);
+      const preparedQuestion = before?.question;
+      assert(preparedQuestion);
+      const answerRequestId = randomUUID();
+      const answerStatusUrl = url.replace(/current$/, preparedQuestion.id + '/answer-status');
+      const checkStatus = async (requestId: string, authorization = headers) => {
+        const response = await fetch(`${answerStatusUrl}?requestId=${requestId}`, { headers: authorization });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        return (await response.json() as { data: { status: string; sessionId?: string; session?: Record<string, unknown> } }).data;
+      };
+      assert.deepEqual(await checkStatus(answerRequestId), { status: 'uncommitted' });
+      await ProactiveQuestionState.updateOne({ owner }, { $set: { answerLease: {
+        token: 'fixture', questionId: preparedQuestion.id, expiresAt: new Date(Date.now() + 60_000),
+      } } });
+      assert.deepEqual(await checkStatus(answerRequestId), { status: 'pending' });
+      await ProactiveQuestionState.updateOne({ owner }, { $unset: { answerLease: 1 } });
+      const { default: Chat } = await import('../models/Chat');
+      const { ProductEventService } = await import('../services/productEventService');
+      const visitId = randomUUID();
+      const visitEvent = { userId: owner, name: 'proactive_question_visit' as const, source: 'web' as const,
+        properties: { visitId, displayed: true, ready: true, questionId: preparedQuestion.id, hasMaterial: true, readMs: 10 },
+        occurredAt: new Date(Date.now() - 1000) };
+      await ProductEventService.trackProductEvent(visitEvent);
+      await ProductEventService.trackProductEvent(visitEvent);
+      await ProductEventService.trackProductEvent({ ...visitEvent, properties: { visitId: randomUUID(),
+        displayed: false, ready: false, hasMaterial: false, readMs: 30 } });
+      const saved = await Chat.create({ userId: owner, questionId: preparedQuestion.id,
+        questionRequestId: answerRequestId, questionAnswerHash: 'private-hash', sourceMode: 'proactive_question', title: '已保存的首答',
+        messages: [{ role: 'assistant', content: preparedQuestion.text }, { role: 'user', content: '我想先做专业岗。' }, { role: 'assistant', content: '可以继续聊。' }],
+      });
+      const recovered = await checkStatus(answerRequestId);
+      assert.equal(recovered.status, 'committed');
+      assert.equal(recovered.session?.id, saved.id);
+      assert.equal(recovered.session?.questionRequestId, undefined);
+      assert.equal(recovered.session?.questionAnswerHash, undefined);
+      assert.deepEqual(await checkStatus(randomUUID()), { status: 'conflict', sessionId: saved.id });
+      const other = new Types.ObjectId().toHexString();
+      await grantDiscoveryTestUser(other);
+      const otherToken = generateToken({ userId: other, username: 'other', email: other + '@discovery-fixture.invalid' });
+      assert.deepEqual(await checkStatus(answerRequestId, { Authorization: 'Bearer ' + otherToken }), { status: 'uncommitted' });
+      const { getAgentAccountDiagnostics, getAgentResultMetrics, listAgentResults } = await import('../services/admin/adminAgentManagement');
+      const metrics = await getAgentResultMetrics('proactive_question');
+      assert.equal('visits' in metrics && metrics.visits, 2);
+      assert.equal('readyVisits' in metrics && metrics.readyVisits, 1);
+      assert.equal('exposedQuestions' in metrics && metrics.exposedQuestions, 1);
+      assert.equal('answeredExposedQuestions' in metrics && metrics.answeredExposedQuestions, 1);
+      assert.equal((await getAgentAccountDiagnostics('proactive_question', owner)).hasCandidate, false);
+      assert.deepEqual(await listAgentResults('current', 1, owner), { items: [], hasNext: false });
+      await Chat.deleteOne({ _id: saved._id });
+
+      const feedbackUrl = url.replace(/current$/, preparedQuestion.id + '/feedback');
+      const feedbackRequest = randomUUID();
+      const submit = () => fetch(feedbackUrl, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'incorrect', requestId: feedbackRequest }) });
+      assert.equal((await submit()).status, 200);
+      assert.equal((await submit()).status, 200);
+      const preferences = await fetch(url.replace(/current$/, 'preferences'), { headers });
+      const { data: { feedback } } = await preferences.json() as { data: { feedback: Record<string, string>[] } };
+      assert.equal(feedback.length, 1);
+      assert.equal(feedback[0].questionText, preparedQuestion.text);
+      assert.equal(feedback[0].topicKey, undefined);
+      const deleteFeedback = (id: string) => fetch(url.replace(/current$/, 'feedback/' + id), { method: 'DELETE', headers });
+      assert.equal((await deleteFeedback(feedback[0].id)).status, 200);
+      assert.equal((await deleteFeedback(feedback[0].id)).status, 200);
+      assert.equal((await deleteFeedback(new Types.ObjectId().toHexString())).status, 404);
+      // Restore the prepared fixture independently to exercise note-version invalidation.
+      await ProactiveQuestionState.updateOne({ owner }, { $set: { question: preparedQuestion, changedVersion: before.changedVersion } });
+      const { withdrawQuestionWithStaleNote } = await import('../services/proactiveQuestionStore');
+      assert.equal((await withdrawQuestionWithStaleNote(owner, first.id, 1)).modifiedCount, 0);
+      assert.equal((await withdrawQuestionWithStaleNote(new Types.ObjectId().toHexString(), first.id, 2)).modifiedCount, 0);
       await Note.updateOne({ _id: first._id }, { $inc: { revision: 1 } });
       const stale = await fetch(url, { headers });
       assert.equal((await stale.json() as { data: { question: unknown } }).data.question, null);
+      assert.equal((await withdrawQuestionWithStaleNote(owner, first.id, 2)).modifiedCount, 1);
+      const withdrawn = await ProactiveQuestionState.findOne({ owner }).lean();
+      assert.equal(withdrawn?.question, undefined);
+      assert.equal(withdrawn?.changedVersion, before?.changedVersion);
       assert.equal(calls, 3);
       const preference = url.replace(/current$/, 'preferences');
       const toggle = (automaticEnabled: boolean) => fetch(preference, {
@@ -184,7 +279,7 @@ test('background reconciliation prepares from saved notes without a page visit',
       const disabled = await toggle(false);
       assert.equal(disabled.status, 200);
       const hidden = await fetch(url, { headers });
-      assert.deepEqual((await hidden.json() as { data: unknown }).data, { experience: 'proactive', question: null });
+      assert.deepEqual((await hidden.json() as { data: unknown }).data, { experience: 'proactive', question: null, questions: [] });
       assert.equal(await claimProactiveQuestion(owner, new Date()), null);
       assert.equal((await toggle(true)).status, 200);
       assert.equal(calls, 3);

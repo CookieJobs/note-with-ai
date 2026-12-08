@@ -1,4 +1,5 @@
 import { ProactiveQuestionState } from '../models/ProactiveQuestionState';
+import { config } from '../config';
 import { isNoteDiscoveryRunnable } from './noteDiscoveryEnvironment';
 import { fenceDiscoveryNoteTarget } from './discoveryNoteDeletionFence';
 import { NoteDiscoveryCleanup, isDiscoveryUserCleaningUp } from '../models/NoteDiscoveryCleanup';
@@ -111,7 +112,8 @@ export class NoteDiscoveryApiService {
       const now = this.now();
       const day = discoveryLocalDate(now, timeZone);
       const receipts = current.receipts.filter((r: any) => now.getTime() - new Date(r.at).getTime() < 48 * 3600_000);
-      if (receipts.filter((r: any) => discoveryLocalDate(new Date(r.at), timeZone) === day).length >= 3) return null;
+      if (!config.AGENT_USAGE_LIMITS_DISABLED
+        && receipts.filter((r: any) => discoveryLocalDate(new Date(r.at), timeZone) === day).length >= 3) return null;
       const result = await NoteDiscoveryExposure.updateOne({ _id: current._id, version: current.version },
         { $set: { receipts: [...receipts, { discoveryId: new Types.ObjectId(discoveryId), at: now }] }, $inc: { version: 1 } }, { writeConcern });
       if (result.modifiedCount) {

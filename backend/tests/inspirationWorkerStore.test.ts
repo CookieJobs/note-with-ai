@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
+import { config } from '../config';
+import InspirationDailyBudget from '../models/InspirationDailyBudget';
 import InspirationRun from '../models/InspirationRun';
 import InspirationSettings from '../models/InspirationSettings';
 import { MongoInspirationWorkerStore } from '../services/inspirationWorkerStore';
@@ -10,6 +12,26 @@ const run: WorkerRun = { id: 'run-1', userId: 'user-1', cycleAt: attemptAt, atte
 
 describe('inspiration worker store diagnostics', () => {
   afterEach(() => mock.restoreAll());
+
+  it('counts uncapped experiment runs even after reaching the regular global daily quota', async () => {
+    const previous = config.AGENT_USAGE_LIMITS_DISABLED;
+    mock.method(InspirationDailyBudget, 'updateOne', async () => ({}) as never);
+    let count = config.INSPIRATION_AUTO_DAILY_LIMIT;
+    mock.method(InspirationDailyBudget, 'findOneAndUpdate', async (filter: { count?: { $lt: number } }) => {
+      if (filter.count && count >= filter.count.$lt) return null;
+      return { count: ++count };
+    });
+    try {
+      const store = new MongoInspirationWorkerStore();
+      config.AGENT_USAGE_LIMITS_DISABLED = false;
+      assert.equal(await store.reserveBudget(attemptAt), false);
+      config.AGENT_USAGE_LIMITS_DISABLED = true;
+      assert.equal(await store.reserveBudget(attemptAt), true);
+      assert.equal(count, config.INSPIRATION_AUTO_DAILY_LIMIT + 1);
+    } finally {
+      config.AGENT_USAGE_LIMITS_DISABLED = previous;
+    }
+  });
 
   it('persists a no-context reason on the run and settings with the existing CAS filters', async () => {
     const writes: unknown[] = [];

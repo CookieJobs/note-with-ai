@@ -35,6 +35,8 @@
 
 [chatTurnCommitService.ts](chatTurnCommitService.ts) 将实际回答和来源快照通过服务端路径一起保存，成功后才向浏览器确认 `committed`。可选的会话命名和关联检索共享 3 秒等待预算，超时沿用已有标题与关联，不执行迟到写回；可选步骤不能取代真实提交确认。
 
+单笔记讨论以提交标识重放已保存轮次。首轮只在收到完整回答时创建会话，同次首轮重复提交使用同一服务端 ID。后续轮次验证会话版本，原子追加问题和回答。并发失败可以重试，历史中的快照随原回答保留。
+
 ## 模型客户端与日志
 
 [llmService.ts](llmService.ts) 是 DeepSeek 对话、摘要、概念扩展和重排的惰性入口，Note 路径不直接创建 `DeepSeekApiClient`。
@@ -45,8 +47,12 @@
 
 ## 主动提问
 
-[proactiveQuestionWorker](proactiveQuestionWorker.ts) 在后台按账号探测已保存文字的变化。[proactiveQuestionRuntime](proactiveQuestionRuntime.ts) 与笔记发现独立轮询，共用现有运行时计费版本与预算账本。任务在专用集合中按账号本地自然日限制，派发前核对账号、租约、启用代数和预算。失效租约的预留按未知费用结算。
+[proactiveQuestionWorker](proactiveQuestionWorker.ts) 在后台探测已保存文字的变化。[调度模块](proactiveQuestionScheduling.ts) 批量认领账号，按笔记 revision 增量更新内容摘要。[proactiveQuestionRuntime](proactiveQuestionRuntime.ts) 与笔记发现独立轮询，派发前核对账号、租约和启用代数。默认免限额，显式启用额度时按账号本地自然日限制，并使用现有计费版本和预算账本。[历史预留核查](proactiveQuestionAccounting.ts) 复核已进入失败或取消状态却仍挂账的旧预留。
 
-Admin 的 AI 管理页提供生成开关及 Worker 心跳。用户详情页可开放或撤销试用。已有环境变量仅在对应的后台设置尚未保存时生效，初始默认关闭且名单为空。付费生成依赖共享计费环境以及后台 worker。关闭生成开关后，已准备的问题可供仍获试用权限的用户读取。
+Admin 的 AI 管理页提供生成开关及 Worker 心跳。用户详情页可开放或撤销试用。已有环境变量仅在对应的后台设置尚未保存时生效，初始默认关闭且名单为空。生成依赖服务商配置和后台 Worker。关闭生成开关后，已准备的问题可供仍获试用权限的用户读取。
 
 聊天路由提供只读的 current/evidence 接口。设置和显式反馈另走写接口。首答提交使用 [proactiveQuestionAnswer](proactiveQuestionAnswer.ts)，以唯一会话记录和请求标识提供可重放的持久提交。后续对话追加到已有历史，保留首答的消息标识。验收入口为 `proactiveQuestionStore.test.ts` 和共享账本测试。
+
+Worker 会为题组陆续准备最多四道不同主题的题。选题保留近期笔记作为线索，并按账号游标轮换较早的笔记。题组读取和翻页只使用经过来源及有效期校验的结果。回答或反馈只移除目标题，其余题仍可浏览。
+
+仍有效的旧版备用题和被换下的问题纳入同一题组。旧版仅保存题面的问题仍可用于回答，该轮按无笔记来源的聊天处理。撤销纠正反馈时恢复对应的题，期间已准备的其他题继续可用。

@@ -8,6 +8,7 @@ import {
 } from './noteContentNormalizer';
 import { createProductionNoteEnrichmentScheduler } from './noteEnrichmentWorker';
 import { invalidateDiscoverySourceBestEffort } from './noteDiscoveryService';
+import { withdrawQuestionWithStaleNoteBestEffort } from './proactiveQuestionStore';
 import { noteDiscoveryScheduleService } from './noteDiscoveryScheduleService';
 import { currentFrostLayers } from './noteFrost';
 import logger from '../utils/logger';
@@ -442,6 +443,7 @@ export class NoteUpdateOrchestrator {
     const result = this.toResult(updated);
     await Promise.all([
       invalidateDiscoverySourceBestEffort(input.userId, result.note._id, nextRevision),
+      withdrawQuestionWithStaleNoteBestEffort(input.userId, result.note._id, nextRevision),
       scheduleDiscoveryBestEffort(input.userId, result.note),
     ]);
     for (const artifact of ARTIFACTS) {

@@ -7,7 +7,7 @@ import { hasProactiveQuestionAccess } from './proactiveQuestionRollout';
 import type { IMessage, IChat } from '../types';
 import { ErrorHandler } from '../utils/errorHandler';
 import { chatService } from './chatService';
-import { visibleQuestion } from './proactiveQuestionStore';
+import { PROACTIVE_QUESTION_DEBOUNCE_MS, questionInventoryFence, visibleQuestion } from './proactiveQuestionStore';
 
 const unavailable = () => ErrorHandler.createValidationError('这个问题已不可用，你可以把草稿作为普通消息发送。', { code: 'QUESTION_UNAVAILABLE' });
 
@@ -45,15 +45,19 @@ export async function answerProactiveQuestion(input: {
     onChunk(fullReply);
     return { fullReply, session: chatService.formatSession(record as unknown as IChat) };
   };
-  if (!await hasProactiveQuestionAccess(userId)) throw unavailable();
   const committed = await replay();
   if (committed) return committed;
-  const visible = await visibleQuestion(userId);
-  if (!visible || visible.question.id !== questionId) throw unavailable();
+  if (!await hasProactiveQuestionAccess(userId)) throw unavailable();
+  const visible = await visibleQuestion(userId, questionId);
+  if (!visible) {
+    const winner = await replay();
+    if (winner) return winner;
+    throw unavailable();
+  }
   const token = randomUUID();
   const now = new Date();
   const claimed = await ProactiveQuestionState.updateOne({
-    owner: userId, automaticEnabled: true, 'question.id': questionId, 'question.expiresAt': { $gt: now },
+    owner: userId, ...questionInventoryFence(visible.state),
     $or: [{ answerLease: null }, { 'answerLease.expiresAt': { $lte: now } }],
   }, { $set: { answerLease: { questionId, token, expiresAt: new Date(now.getTime() + 240_000) } } });
   if (!claimed.modifiedCount) {
@@ -80,8 +84,8 @@ export async function answerProactiveQuestion(input: {
       fullReply += chunk;
     }
     if (!fullReply.trim()) throw ErrorHandler.createExternalApiError('回复为空，请重试。', 'DeepSeek');
-    const current = await visibleQuestion(userId);
-    if (!await hasProactiveQuestionAccess(userId) || current?.question.id !== questionId || !await ProactiveQuestionState.exists({
+    const current = await visibleQuestion(userId, questionId);
+    if (!await hasProactiveQuestionAccess(userId) || !current || !await ProactiveQuestionState.exists({
       owner: userId, 'answerLease.token': token, 'answerLease.expiresAt': { $gt: new Date() },
     })) throw unavailable();
     // The committed Chat is the answer index and replay record together. No empty chat is visible.
@@ -90,9 +94,20 @@ export async function answerProactiveQuestion(input: {
       selectedSourceIds: sourceSnapshots.map(source => source.noteId),
       title: visible.question.text, messages: [...messages, { role: 'assistant', content: fullReply, sourceSnapshots }] });
     trackProductEventBestEffort({ userId, name: 'proactive_question_answered', source: 'server', properties: {} });
-    await ProactiveQuestionState.updateOne({ owner: userId, 'question.id': questionId }, {
-      $unset: { question: 1 }, $inc: { changedVersion: 1 }, $set: { dueAt: new Date(Date.now() + 120_000) },
-    });
+    const matches = (path: string) => ({ $eq: [path, questionId] });
+    await ProactiveQuestionState.updateOne({ owner: userId, 'answerLease.token': token, automaticEnabled: true }, [{
+      $set: {
+        question: { $cond: [matches('$question.id'), '$$REMOVE', '$question'] },
+        spareQuestion: { $cond: [matches('$spareQuestion.id'), '$$REMOVE', '$spareQuestion'] },
+        replacement: { $cond: [matches('$replacement.question.id'), '$$REMOVE', '$replacement'] },
+        preparedQuestions: { $filter: { input: { $ifNull: ['$preparedQuestions', []] }, as: 'item',
+          cond: { $ne: ['$$item.id', questionId] },
+        } },
+        changedVersion: { $add: ['$changedVersion', 1] },
+        questionSetVersion: { $add: [{ $ifNull: ['$questionSetVersion', 0] }, 1] },
+        dueAt: new Date(Date.now() + PROACTIVE_QUESTION_DEBOUNCE_MS),
+      },
+    }]);
     const record = chat.toObject();
     delete record.questionRequestId;
     delete record.questionAnswerHash;

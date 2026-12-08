@@ -59,6 +59,38 @@ describe('discovery budget on MongoDB', noteDiscoveryMongoTestOptions, () => {
     assert.equal(new Set(ledger?.reservations.map(({ id }) => id)).size, 3);
   });
 
+  it('records and settles uncapped experiment reservations above each monetary limit', async () => {
+    const capped = { enabled: true, userCapMicros: 1, globalCapMicros: 2, attemptCapMicros: 1 };
+    const local = new NoteDiscoveryBudgetService({ ...capped, ignoreUsageLimits: true }, () => now);
+    const operation = await claimedRun();
+    for (let i = 0; i < 2; i++) {
+      const reservation = await local.reserve(operation.id, operation.user, operation.generation, pricedCall);
+      assert.ok(reservation);
+      await local.settle(reservation.id, operation.generation,
+        { kind: 'known', inputTokens: 1, outputTokens: 1, costCnyMicros: 2 }, 'response_received');
+    }
+    const ledger = await NoteDiscoveryBudget.findById('2026-11-18').lean();
+    assert.equal(ledger?.spentTotalMicros, 4);
+    assert.equal(ledger?.reservedTotalMicros, 0);
+  });
+
+  it('continues uncapped discovery when the ledger was blocked by a past overrun', async () => {
+    const operation = await claimedRun();
+    const prior = await budget.reserve(operation.id, operation.user, operation.generation, pricedCall);
+    assert.ok(prior);
+    const overrun = { kind: 'known', inputTokens: 10, outputTokens: 10, costCnyMicros: prior.reservedMicros + 1 } as const;
+    await assert.rejects(budget.settle(prior.id, operation.generation, overrun, 'response_received'), { name: 'DiscoveryBudgetOverrunError' });
+    assert.equal(await budget.reserve(operation.id, operation.user, operation.generation, pricedCall), null);
+    const uncapped = new NoteDiscoveryBudgetService({ ...limits, ignoreUsageLimits: true }, () => now);
+    const reservation = await uncapped.reserve(operation.id, operation.user, operation.generation, pricedCall);
+    assert.ok(reservation);
+    assert.equal(await uncapped.isDispatchableReservation({
+      runId: operation.id, userId: operation.user, generation: operation.generation, leaseToken: reservation.leaseToken,
+    }, reservation.id), true);
+    await uncapped.settle(reservation.id, operation.generation, overrun, 'response_received');
+    assert.equal((await NoteDiscoveryBudget.findById(prior.day).lean())?.spentTotalMicros, 2 * overrun.costCnyMicros);
+  });
+
   it('shares monetary caps with proactive questions while retaining a separate task collection', async () => {
     const existing = await claimedRun();
     const proactive = await ProactiveQuestionRun.create({

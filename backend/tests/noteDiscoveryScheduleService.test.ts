@@ -168,6 +168,18 @@ describe('durable discovery scheduling', noteDiscoveryMongoTestOptions, () => {
     }
     assert.equal((await NoteDiscoveryPreference.findOne({ userId }).lean())?.schedule?.admissions.length, 3);
   });
+  it('admits consecutive manual experiments without resetting receipts or advancing the clock', async () => {
+    service = create({ ignoreUsageLimits: true, manualDailyLimit: 1 });
+    await service.setAutomaticEnabled(userId, false, now);
+    for (let i = 0; i < 3; i++) {
+      const result = await service.requestManual(userId, 'local-run-' + i, now);
+      assert.equal(result.status, 'queued');
+      assert.equal((await service.requestManual(userId, 'local-run-' + i, now)).currentRun?._id.toHexString(),
+        result.currentRun?._id.toHexString());
+      await finish();
+    }
+    assert.equal((await NoteDiscoveryPreference.findOne({ userId }).lean())?.schedule?.admissions.length, 3);
+  });
   it('cancels only automatic queued work and blocks automatic publication after off', async () => {
     await service.scheduleChanged(userId, noteId, 1, now);
     now = new Date(now.getTime() + 120_000);

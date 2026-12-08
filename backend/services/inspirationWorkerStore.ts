@@ -24,6 +24,16 @@ function toRun(record: RunRecord): WorkerRun {
 
 function dayKey(now: Date): string { return now.toISOString().slice(0, 10); }
 
+function dueSettings(now: Date) {
+  return {
+    enabled: true,
+    $or: [
+      { nextEligibleAt: { $lte: now } },
+      ...(config.AGENT_USAGE_LIMITS_DISABLED ? [{ lastStatus: 'deferred' }] : []),
+    ],
+  };
+}
+
 async function ensureDocument(model: typeof InspirationDailyBudget | typeof InspirationWorkerSlot, filter: Record<string, unknown>, defaults: Record<string, unknown>) {
   try {
     await model.updateOne(filter, { $setOnInsert: defaults }, { upsert: true });
@@ -34,14 +44,14 @@ async function ensureDocument(model: typeof InspirationDailyBudget | typeof Insp
 
 export class MongoInspirationWorkerStore implements InspirationWorkerStore {
   async scanDue(now: Date): Promise<string[]> {
-    const settings = await InspirationSettings.find({ enabled: true, nextEligibleAt: { $lte: now } })
+    const settings = await InspirationSettings.find(dueSettings(now))
       .sort({ nextEligibleAt: 1, _id: 1 }).limit(100).select('userId').lean() as unknown as Array<{ userId: unknown }>;
     return settings.map((setting) => String(setting.userId));
   }
 
   async claimDue(userId: string, now: Date): Promise<WorkerRun | null> {
     const previous = await InspirationSettings.findOneAndUpdate(
-      { userId, enabled: true, nextEligibleAt: { $lte: now } },
+      { userId, ...dueSettings(now) },
       { $set: { lastAttemptAt: now, nextEligibleAt: new Date(now.getTime() + DAY_MS), lastStatus: 'failed', lastReason: null, lastContextReason: null } },
       { new: false },
     ) as unknown as { nextEligibleAt: Date } | null;
@@ -122,7 +132,7 @@ export class MongoInspirationWorkerStore implements InspirationWorkerStore {
     const day = dayKey(now);
     await ensureDocument(InspirationDailyBudget, { day }, { day, count: 0 });
     const reserved = await InspirationDailyBudget.findOneAndUpdate(
-      { day, count: { $lt: config.INSPIRATION_AUTO_DAILY_LIMIT } },
+      { day, ...(!config.AGENT_USAGE_LIMITS_DISABLED ? { count: { $lt: config.INSPIRATION_AUTO_DAILY_LIMIT } } : {}) },
       { $inc: { count: 1 } }, { new: true },
     );
     return Boolean(reserved);

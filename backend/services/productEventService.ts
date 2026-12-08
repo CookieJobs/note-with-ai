@@ -10,14 +10,14 @@ const propertySchemas = {
   chat_turn_committed: z.object({}).strict(),
   association_opened: z.object({ surface: z.enum(['notes', 'chat']) }).strict(),
   feedback_submitted: z.object({}).strict(),
-  proactive_question_visit: z.object({ visitId: z.uuid(), displayed: z.boolean(), hasMaterial: z.boolean(), readMs: z.number().nonnegative() }).strict(),
+  proactive_question_visit: z.object({ visitId: z.uuid(), displayed: z.boolean(), ready: z.boolean().optional(), questionId: z.string().regex(/^[a-f\d]{24}$/i).optional(), hasMaterial: z.boolean(), readMs: z.number().nonnegative() }).strict(),
   proactive_question_prepared: z.object({
     outcome: z.enum(['ready', 'no_result', 'suppressed']),
     reason: z.enum(['thin_evidence', 'already_answered', 'duplicate', 'unsupported_relation',
       'context_limit', 'tool_limit', 'invalid_response', 'unread_evidence', 'unchecked_search', 'prior_feedback', 'recent_duplicate']).optional(),
     queueMs: z.number().nonnegative(),
   }).strict(),
-  proactive_question_feedback: z.object({ action: z.enum(['skip', 'incorrect', 'resolved']) }).strict(),
+  proactive_question_feedback: z.object({ action: z.enum(['skip', 'replace', 'incorrect', 'resolved']) }).strict(),
   proactive_question_answered: z.object({}).strict(),
 } as const;
 

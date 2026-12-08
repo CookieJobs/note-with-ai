@@ -1,5 +1,5 @@
 /*
-Input: 笔记持久化字段定义，包括富文本内容、embedding、推荐缓存及派生任务 fencing
+Input: 笔记持久化字段定义，包括富文本、embedding、推荐缓存及主动提问摘要
 Output: Note Mongoose Schema、索引与模型导出
 Pos: 后端 数据模型模块
 Note: topicIndexSuccess 与 source CAS 同文档写入作为权威快照；内部 fencing 写入不改变用户 updatedAt
@@ -70,6 +70,15 @@ const NoteSchema = new mongoose.Schema(
     // Internal stable discovery identity and content-free deletion fence, never public DTO fields.
     discoveryCreated: { type: Boolean, select: false },
     discoveryDeletedAt: { type: Date, select: false },
+    // Internal content-free cache. Proactive-question probes reuse it only for the same source revision.
+    proactiveQuestionDigest: {
+      type: new mongoose.Schema({
+        version: Number,
+        revision: Number,
+        digest: { type: String, default: null },
+      }, { _id: false }),
+      select: false,
+    },
     // 用户写入的独立并发版本；AI 派生写回不增加它。
     revision: {
       type: Number,
@@ -109,6 +118,7 @@ NoteSchema.pre('aggregate', function () {
 // 数据库索引优化
 // 1. 用户ID索引 - 提升按用户查询笔记的性能
 NoteSchema.index({ userId: 1 });
+NoteSchema.index({ userId: 1, _id: 1 });
 
 // 2. 复合索引 - 优化有向量的笔记查询
 NoteSchema.index({ userId: 1, embedding: 1 });

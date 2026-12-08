@@ -9,6 +9,7 @@ const evidenceSchema = new Schema({
 const questionSchema = new Schema({
   id: { type: String, required: true },
   lead: String,
+  savedTextOnly: Boolean,
   text: { type: String, required: true },
   whyNow: { type: String, required: true },
   topicKey: { type: String, required: true },
@@ -34,19 +35,31 @@ const schema = new Schema({
   deferredReason: { type: String, enum: ['provider_unavailable', 'daily_limit', 'budget_exhausted', 'billing_changed'] },
   failureCount: { type: Number, default: 0 },
   inputHash: { type: String, default: null },
+  inputHashVersion: Number,
+  probeAfter: Date,
   lease: new Schema({
     token: { type: String, required: true },
     expiresAt: { type: Date, required: true },
   }, { _id: false }),
-  // Co-locate the ready slot and fence so publication is atomic on standalone MongoDB.
+  // Keep the ordered questions and their version fence together for atomic updates.
   question: questionSchema,
+  preparedQuestions: { type: [questionSchema], default: undefined },
+  questionSetVersion: Number,
+  spareQuestion: questionSchema,
+  refillForQuestionId: String,
+  archiveCursor: String,
+  replacement: new Schema({
+    requestId: { type: String, required: true },
+    question: questionSchema,
+    browse: Boolean,
+  }, { _id: false }),
   recentTopics: { type: [new Schema({ topicKey: String, angle: String, publishedAt: Date }, { _id: false })], default: [] },
   answerLease: new Schema({
     questionId: String, token: String, expiresAt: Date,
   }, { _id: false }),
   feedback: { type: [new Schema({
-    questionId: String, topicKey: String, angle: String, action: String,
-    requestId: String, createdAt: Date, revokedAt: Date,
+    questionId: String, topicKey: String, questionText: String, angle: String, action: String,
+    requestId: String, createdAt: Date, revokedAt: Date, recoverableReplacement: Boolean, restoredAt: Date,
   })], default: [] },
 }, { versionKey: false });
 
@@ -60,6 +73,7 @@ export const ProactiveQuestionState = model('ProactiveQuestionState', schema);
 const sweepSchema = new Schema({
   _id: String,
   after: Schema.Types.ObjectId,
+  revision: Number,
 }, { versionKey: false });
 
 export const ProactiveQuestionSweep = model('ProactiveQuestionSweep', sweepSchema);
