@@ -40,6 +40,7 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const infoDialog = useRef<HTMLDialogElement>(null);
+  const labelId = useId();
   const infoTitleId = useId();
   const contentId = useId();
   const previousButton = useRef<HTMLButtonElement>(null);
@@ -57,11 +58,11 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
     }
     navigation?.onNavigate(index);
   };
-  return <section className={styles.proactiveQuestion} aria-label="有个问题想问你">
+  return <section className={styles.proactiveQuestion} aria-labelledby={labelId}>
     <div className={styles.proactiveHeader}>
-      <div className={styles.proactiveLabel}>
+      <div id={labelId} className={styles.proactiveLabel}>
         <span className={styles.proactiveMark}><MessageCircle size={16} aria-hidden="true" /></span>
-        有个问题想问你
+        回声
       </div>
       <div className={styles.proactiveHeaderActions}>
         <button type="button" className={styles.proactiveInfoButton} aria-haspopup="dialog"
@@ -76,7 +77,7 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
     </div>
     <dialog ref={infoDialog} className={styles.proactiveInfoDialog} aria-labelledby={infoTitleId}>
       <header>
-        <h2 id={infoTitleId}>关于主动提问</h2>
+        <h2 id={infoTitleId}>关于回声</h2>
         <p>AI 把你隔了一段时间写下的笔记放在一起，帮你重新看见一个值得想一想的选择。</p>
       </header>
       <ol className={styles.proactiveInfoSteps}>
@@ -91,7 +92,7 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
           <div className={styles.proactiveInfoArt} aria-hidden="true" />
           <div className={styles.proactiveInfoStepText}>
             <h3><span aria-hidden="true">2</span>核对原文和后续</h3>
-            <p>AI 回看两篇笔记里的具体表述，也会核对后来的相关记录和你之前对主动提问的回答。</p>
+            <p>AI 回看两篇笔记里的具体表述，也会核对后来的相关记录和你之前在「回声」里的回答。</p>
           </div>
         </li>
         <li>
@@ -106,7 +107,6 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
       <footer><button type="button" onClick={() => infoDialog.current?.close()}>知道了</button></footer>
     </dialog>
     <div id={contentId} className={styles.proactiveContent} hidden={collapsed}>
-      <QuestionDetails key={question.id} question={question} onAnswer={onAnswer} onDismiss={onDismiss} collapsed={collapsed} />
       {navigation && navigation.total > 1 && <nav className={styles.proactivePager} aria-label="浏览已准备的问题">
         <button type="button" ref={previousButton} disabled={navigation.position === 0}
           onClick={event => navigate(navigation.position - 1, event.currentTarget)}>
@@ -118,6 +118,7 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
           下一题<ChevronRight size={17} aria-hidden="true" />
         </button>
       </nav>}
+      <QuestionDetails key={question.id} question={question} onAnswer={onAnswer} onDismiss={onDismiss} collapsed={collapsed} />
       {feedbackUndo}
     </div>
   </section>;

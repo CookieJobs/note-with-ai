@@ -776,7 +776,7 @@ function ChatPageContent() {
         <p className={styles.proactiveNotice} aria-hidden="true">{questionNotice}</p>
         {proactiveSuggestion ?? suggestion}
       </> : proactiveSuggestion ?? suggestion}
-      suggestionLabel={proactiveSuggestion || showQuestionNotice ? '主动提问' : undefined} />
+      suggestionLabel={proactiveSuggestion || showQuestionNotice ? '回声内容区' : undefined} />
   );
 
   return (

@@ -106,7 +106,7 @@ describe('chat page entry', () => {
     await loadServerHistory();
     expect(readCurrentProactiveQuestion).toHaveBeenCalledOnce();
     expect(screen.getByRole('textbox')).toBeEnabled();
-    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '回声' })).not.toBeInTheDocument();
     expect(noteDiscoveries.availability).not.toHaveBeenCalled();
     expect(authFetch.mock.calls.some(([url]) => url === '/api/chat/robot/intro')).toBe(false);
   });
@@ -122,7 +122,7 @@ describe('chat page entry', () => {
       question: { id: 'late', text: '你还想做管理吗？', expiresAt: new Date(Date.now() + 60_000).toISOString() },
     } }) }));
     expect(composer).toHaveValue('我先想聊另一件事。');
-    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '回声' })).not.toBeInTheDocument();
   });
 
   it('shows a prepared question on entry and only binds an explicitly selected answer', async () => {
@@ -155,7 +155,7 @@ describe('chat page entry', () => {
     fireEvent.click(screen.getByRole('button', { name: '开启新对话' }));
     await loadServerHistory();
     fireEvent.click(screen.getByRole('button', { name: '回答这个问题' }));
-    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '回声' })).not.toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveTextContent(question.text);
     expect(screen.queryByText('今天，想从哪里聊起？')).not.toBeInTheDocument();
     expect(sent).toHaveLength(1);
@@ -244,7 +244,7 @@ describe('chat page entry', () => {
     render(<ChatPage />);
     await loadServerHistory();
 
-    const card = screen.getByRole('region', { name: '有个问题想问你' });
+    const card = screen.getByRole('region', { name: '回声' });
     const toggle = within(card).getByRole('button', { name: '收起' });
     toggle.focus();
     await act(async () => { fireEvent.click(toggle); });
@@ -268,7 +268,7 @@ describe('chat page entry', () => {
     expect(composer).toHaveFocus();
     fireEvent.change(composer, { target: { value: '想了一半的草稿' } });
     fireEvent.click(screen.getByRole('button', { name: '返回问题卡片' }));
-    expect(screen.getByRole('region', { name: '有个问题想问你' })).toBeVisible();
+    expect(screen.getByRole('region', { name: '回声' })).toBeVisible();
     expect(composer).toHaveValue('想了一半的草稿');
   });
 
@@ -286,11 +286,14 @@ describe('chat page entry', () => {
     }) });
     render(<ChatPage />);
     await loadServerHistory();
-    const card = screen.getByRole('region', { name: '有个问题想问你' });
+    const card = screen.getByRole('region', { name: '回声' });
     const composer = screen.getByRole('textbox', { name: '聊天消息' });
-    const questionArea = screen.getByRole('region', { name: '主动提问' });
+    const questionArea = screen.getByRole('region', { name: '回声内容区' });
     expect(composer.compareDocumentPosition(questionArea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(questionArea).toContainElement(card);
+    const pager = within(card).getByRole('navigation', { name: '浏览已准备的问题' });
+    const firstQuestion = within(card).getByRole('heading', { name: questions[0].text });
+    expect(pager.compareDocumentPosition(firstQuestion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.change(composer, { target: { value: '先保留这段草稿' } });
 
     expect(within(card).queryByText('回看原题')).not.toBeInTheDocument();
@@ -298,7 +301,7 @@ describe('chat page entry', () => {
     expect(within(card).getByRole('button', { name: '上一题' })).toBeDisabled();
     const readsBefore = readCurrentProactiveQuestion.mock.calls.length;
     const verifyQuestion = (index: number) => {
-      const currentCard = screen.getByRole('region', { name: '有个问题想问你' });
+      const currentCard = screen.getByRole('region', { name: '回声' });
       expect(within(currentCard).getByText('第 ' + (index + 1) + ' / 4 题')).toBeVisible();
       expect(within(currentCard).getByRole('heading', { name: questions[index].text })).toBeVisible();
       expect(within(currentCard).getByRole('link', { name: '来源笔记 ' + (index + 1) })).toHaveAttribute(
@@ -447,7 +450,7 @@ describe('chat page entry', () => {
     }) });
     const original = render(<ChatPage />);
     await loadServerHistory();
-    const questionArea = screen.getByRole('region', { name: '主动提问' });
+    const questionArea = screen.getByRole('region', { name: '回声内容区' });
     questionArea.scrollTop = 110;
     fireEvent.click(within(questionArea).getByRole('link', { name: '之前的职业选择' }));
     expect(router.push).toHaveBeenCalledWith('/notes?highlight=career&fromQuestion=prepared-question');
@@ -457,7 +460,7 @@ describe('chat page entry', () => {
     searchParams.value = 'question=prepared-question';
     render(<ChatPage />);
     await loadServerHistory();
-    const restoredArea = screen.getByRole('region', { name: '主动提问' });
+    const restoredArea = screen.getByRole('region', { name: '回声内容区' });
     expect(within(restoredArea).getByRole('heading', { name: question.text })).toBeVisible();
     expect(restoredArea.scrollTop).toBe(110);
   });
@@ -471,7 +474,7 @@ describe('chat page entry', () => {
     render(<ChatPage />);
     await loadServerHistory();
     expect(screen.getByRole('textbox', { name: '聊天消息' })).toHaveValue('原来的草稿');
-    expect(screen.queryByRole('region', { name: '有个问题想问你' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '回声' })).not.toBeInTheDocument();
   });
 
   it('registers current real history with the workspace without rendering a second history column', async () => {
