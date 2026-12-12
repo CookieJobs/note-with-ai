@@ -1,6 +1,6 @@
 /*
 Input: 聊天输入、发送状态、回调、情境输入提示和可选的起始页建议
-Output: 普通新对话的标题和输入区位置稳定，单行输入框呈胶囊形，下方建议独立滚动
+Output: 普通新对话无回声时标题和输入区垂直居中，有回声时为题卡留出滚动空间，单行输入框呈胶囊形
 Pos: frontend/src/components
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -102,41 +102,43 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
     <>
       {/* 固定/居中的输入框（空状态时居中） */}
       <div className={containerClassName}>
-        {centered && (
-          <h1 className={styles.promptTitle}>{title}</h1>
-        )}
+        <div className={styles.composerGroup}>
+          {centered && (
+            <h1 className={styles.promptTitle}>{title}</h1>
+          )}
 
-        {beforeComposer}
-        <div className={cn(styles.composer, usesOpeningLayout && !multiline && styles.composerSingleLine)}>
-          <textarea
-            ref={textareaRef}
-            className={styles.composerTextarea}
-            aria-label="聊天消息"
-            placeholder={loading ? "AI正在思考中..." : placeholder}
-            value={input}
-            onChange={(e) => onInputChange(e.target.value)}
-            onInput={usesOpeningLayout ? undefined : handleInput}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            disabled={loading}
-          />
-          <button
-            type="button"
-            aria-label="发送消息"
-            onClick={onSend}
-            disabled={loading || !input.trim()}
-            className={styles.sendButton}
-          >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <ArrowUp className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+          {beforeComposer}
+          <div className={cn(styles.composer, usesOpeningLayout && !multiline && styles.composerSingleLine)}>
+            <textarea
+              ref={textareaRef}
+              className={styles.composerTextarea}
+              aria-label="聊天消息"
+              placeholder={loading ? "AI正在思考中..." : placeholder}
+              value={input}
+              onChange={(e) => onInputChange(e.target.value)}
+              onInput={usesOpeningLayout ? undefined : handleInput}
+              onKeyDown={handleKeyDown}
+              rows={1}
+              disabled={loading}
+            />
+            <button
+              type="button"
+              aria-label="发送消息"
+              onClick={onSend}
+              disabled={loading || !input.trim()}
+              className={styles.sendButton}
+            >
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowUp className="h-4 w-4" />
+              )}
+            </button>
+          </div>
 
-        <div className={styles.disclaimer}>
-          AI也可能会犯错。请核查重要信息
+          <div className={styles.disclaimer}>
+            AI也可能会犯错。请核查重要信息
+          </div>
         </div>
 
         {suggestionComponent && (

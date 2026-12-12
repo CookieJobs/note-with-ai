@@ -8,7 +8,7 @@
 
 [ChatMainContent](ChatMainContent.tsx) 透传每条消息的快照和页面提供的来源返回位置，也可嵌入笔记讨论栏；嵌入时把绑定笔记标记为已在屏上，让回答不再重复笔记标题与来源。[ChatOpeningNote](ChatOpeningNote.tsx) 在旧会话里展示真实开场的“笔记原文”摘录和 AI 身份，超过 160 字可展开；开场沿用已保存的摘录。
 
-[ChatInputArea](ChatInputArea.tsx) 支持普通起始页和笔记提问情境。普通起始页的输入框根据实际换行在胶囊形和常规圆角之间切换，建议在输入框下方独立滚动。来源错误用可访问的内联提示。[NoteDiscoveryPanel](NoteDiscoveryPanel.tsx) 在起始页显示短卡，打开后使用主内容区阅读依据、编辑草稿和继续探索。返回时保留原输入和焦点。`CareAssistantPanel` 兼容真实开场、原文和来源，无来源时不暗示已读取笔记。旧 `relatedNotes` 是讨论线索，不冒充回答依据。
+[ChatInputArea](ChatInputArea.tsx) 支持普通起始页和笔记提问情境。普通起始页无「回声」时垂直居中，显示「回声」时为下方题卡保留滚动空间。输入框根据实际换行在胶囊形和常规圆角之间切换。来源错误用可访问的内联提示。[NoteDiscoveryPanel](NoteDiscoveryPanel.tsx) 在起始页显示短卡，打开后使用主内容区阅读依据、编辑草稿和继续探索。返回时保留原输入和焦点。`CareAssistantPanel` 兼容真实开场、原文和来源，无来源时不暗示已读取笔记。旧 `relatedNotes` 是讨论线索，不冒充回答依据。
 
 [ReferenceNote](ReferenceNote.tsx) 供笔记/聊天关联区共用，标题完整换行，摘要与日期分开显示。`ChatRelatedNotesPanel` 用于发现其他记录；绑定笔记去重和可见性由聊天页负责，说明文案跟随会话是否逐条展示“本次回答依据”。`ChatHistoryPanel` embedded 模式复用真实搜索、选择及批量管理，隐藏重复工具栏；`DeleteConfirmModal` 显示待删除数量和重试反馈。
 
