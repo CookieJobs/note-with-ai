@@ -205,7 +205,7 @@ button.editorBack {
 .feedMain { min-width: 0; }
 .noteFeed { position: relative; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .cardShell { position: relative; min-width: 0; }
-button.noteCard { position: relative; display: flex; flex-direction: column; gap: 13px; width: 100%; padding: calc(20px + var(--card-snow-space, 0px)) 21px 21px; margin: 0; text-align: left; border: 1px solid var(--ws-line); border-radius: var(--ws-radius-card); background: var(--ws-surface); color: var(--ws-ink); box-shadow: var(--ws-shadow); overflow: hidden;
+button.noteCard { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 13px; width: 100%; padding: calc(20px + var(--card-snow-space, 0px)) 21px 21px; margin: 0; text-align: left; border: 1px solid var(--ws-line); border-radius: var(--ws-radius-card); background: var(--ws-surface); color: var(--ws-ink); box-shadow: var(--ws-shadow); overflow: hidden;
   &:hover { border-color: var(--ws-accent-border); box-shadow: var(--ws-shadow-hover); }
   &:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 3px; }
 }

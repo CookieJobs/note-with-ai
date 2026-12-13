@@ -1,41 +1,24 @@
-/* The frost footprint shrinks while the crystals move within a stable corner frame. */
-.corner {
+.frost {
   position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 3;
-  width: min(184px, 66%);
+  inset: 0;
+  z-index: -1;
   pointer-events: none;
-  --frost-color: #517ba3;
-  --frost-glow: #c6def3;
-  --frost-wash: #dfeefa;
-  --frost-ease: cubic-bezier(.35, .14, .3, 1);
-  --frost-duration: 650ms;
 }
 
-.haze {
+.top, .bottom {
   position: absolute;
+  left: 0;
+  display: block;
+}
+
+.top {
   top: 0;
-  right: 0;
-  background: radial-gradient(ellipse at 98% 2%, var(--frost-glow), var(--frost-wash) 31%, transparent 74%);
-  transition: width var(--frost-duration) var(--frost-ease), height var(--frost-duration) var(--frost-ease), opacity 560ms ease-out;
+  width: 100%;
+  height: 78px;
 }
 
-.crystal {
-  position: absolute;
-  color: var(--frost-color);
-  transform: translate(50%, -50%) rotate(var(--frost-angle));
-  transition: right var(--frost-duration) var(--frost-ease), top var(--frost-duration) var(--frost-ease),
-    transform var(--frost-duration) var(--frost-ease), opacity 560ms ease-out;
-  transition-delay: var(--frost-delay);
-}
-
-:global([data-workspace][data-theme='dark']) .corner {
-  --frost-color: #d0e6f8;
-  --frost-glow: #6b88a4;
-  --frost-wash: #43586e;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .haze, .crystal { transition: none; }
+.bottom {
+  bottom: 0;
+  width: min(100%, 112px);
+  height: 42px;
 }

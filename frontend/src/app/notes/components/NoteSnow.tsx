@@ -1,44 +1,102 @@
 'use client';
-import { memo, type CSSProperties } from 'react';
-import { frostCorner, frostCrystals, MAX_FROST_HEIGHT } from '../utils/frostArt';
+import { memo, useEffect, useRef } from 'react';
+import { drawFrostBand, drawShedSnow } from '../utils/frostArt';
 import styles from './NoteSnow.module.scss';
 
-const crystalBranch = 'M12 2v20 M9 5l3 3 3-3 M9 19l3-3 3 3';
+const MELT_DURATION = 620;
+
+function prepareBand(canvas: HTMLCanvasElement) {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return null;
+
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelWidth = Math.round(width * scale);
+  const pixelHeight = Math.round(height * scale);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  return { ctx, width, height };
+}
 
 function NoteSnow({ layers, seed }: { layers: number; seed: number }) {
-  const corner = frostCorner(layers);
+  const topRef = useRef<HTMLCanvasElement>(null);
+  const bottomRef = useRef<HTMLCanvasElement>(null);
+  const displayedLayers = useRef(layers);
+
+  useEffect(() => {
+    const top = topRef.current;
+    const bottom = bottomRef.current;
+    if (!top || !bottom) return;
+    const workspace = top.closest('[data-workspace]');
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const reduceMotion = () => motion?.matches || workspace?.hasAttribute('data-reduce-motion');
+    let frame = 0;
+    let progress = 1;
+
+    const paint = () => {
+      const dark = workspace?.getAttribute('data-theme') === 'dark';
+      const topBand = prepareBand(top);
+      const bottomBand = prepareBand(bottom);
+      if (topBand) {
+        drawFrostBand(topBand, displayedLayers.current, dark, true, seed);
+        if (progress < 1) drawShedSnow(topBand, seed ^ (layers + 1), dark, progress);
+      }
+      if (bottomBand) drawFrostBand(bottomBand, displayedLayers.current, dark, false, seed);
+    };
+
+    const finish = () => {
+      window.cancelAnimationFrame(frame);
+      displayedLayers.current = layers;
+      progress = 1;
+      paint();
+    };
+    const onAppearanceChange = () => {
+      if (reduceMotion()) finish();
+      else paint();
+    };
+
+    const from = displayedLayers.current;
+    if (from > layers && !reduceMotion()) {
+      const start = performance.now();
+      const animate = (now: number) => {
+        progress = Math.max(0, (now - start) / MELT_DURATION);
+        if (progress >= 1) {
+          finish();
+          return;
+        }
+        displayedLayers.current = layers + (from - layers) * (1 - progress) ** 3;
+        paint();
+        frame = window.requestAnimationFrame(animate);
+      };
+      frame = window.requestAnimationFrame(animate);
+    } else {
+      finish();
+    }
+
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(paint);
+    resize?.observe(top);
+    if (!resize) window.addEventListener('resize', paint);
+    const appearance = workspace ? new MutationObserver(onAppearanceChange) : null;
+    if (workspace) appearance?.observe(workspace, { attributeFilter: ['data-theme', 'data-reduce-motion'] });
+    motion?.addEventListener('change', onAppearanceChange);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      resize?.disconnect();
+      if (!resize) window.removeEventListener('resize', paint);
+      appearance?.disconnect();
+      motion?.removeEventListener('change', onAppearanceChange);
+    };
+  }, [layers, seed]);
+
   return (
-    <span className={styles.corner} data-frost-corner={layers} aria-hidden="true" style={{ height: MAX_FROST_HEIGHT }}>
-      <span
-        className={styles.haze}
-        style={{ width: `${corner.width}%`, height: corner.height, opacity: layers > 0 ? 1 : 0 }}
-      />
-      {frostCrystals(seed, layers).map((crystal, index) => (
-        <svg
-          key={index}
-          data-frost-crystal={index}
-          className={styles.crystal}
-          width={crystal.size}
-          height={crystal.size}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="1.6"
-          style={{
-            right: `${crystal.right}%`,
-            top: crystal.top,
-            opacity: crystal.opacity,
-            '--frost-angle': `${crystal.rotation}deg`,
-            '--frost-delay': `${(index % 4) * 14}ms`,
-          } as CSSProperties}
-        >
-          <path d={crystalBranch} />
-          <path d={crystalBranch} transform="rotate(60 12 12)" />
-          <path d={crystalBranch} transform="rotate(120 12 12)" />
-        </svg>
-      ))}
+    <span className={styles.frost} data-frost-layer={layers} aria-hidden="true">
+      <canvas className={styles.top} ref={topRef} />
+      <canvas className={styles.bottom} ref={bottomRef} />
     </span>
   );
 }

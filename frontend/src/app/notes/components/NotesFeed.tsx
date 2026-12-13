@@ -4,7 +4,7 @@ import type { Note } from '../hooks/useNotes';
 import { noteReferenceDisplay } from '../../../utils/noteReference';
 import { noteFeedText, placeNoteCards } from '../utils/noteFeed';
 import NoteSnow from './NoteSnow';
-import { frostCorner, hashSeed } from '../utils/frostArt';
+import { frostHeaderHeight, hashSeed } from '../utils/frostArt';
 import styles from '../NotesWorkspace.module.scss';
 
 function safeImage(src?: string): string | undefined {
@@ -25,7 +25,7 @@ function Card({ note, onOpen, onMelt }: { note: Note; onOpen: (id: string) => vo
   // Keep the largest snow header seen on this card until it unmounts.
   const snowHeaderLayers = Math.max(reservedSnowLayers, layers);
   const showSnowHeader = snowHeaderLayers > 0;
-  const snowSpace = showSnowHeader ? Math.max(24, frostCorner(snowHeaderLayers).height + 2) : 0;
+  const snowSpace = frostHeaderHeight(snowHeaderLayers);
   useEffect(() => {
     if (layers > reservedSnowLayers) setReservedSnowLayers(layers);
   }, [layers, reservedSnowLayers]);

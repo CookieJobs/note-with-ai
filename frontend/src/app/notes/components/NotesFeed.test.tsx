@@ -38,30 +38,26 @@ describe('note feed cards', () => {
     expect(onOpen).toHaveBeenCalledWith('frozen');
   });
 
-  it('reuses each corner crystal while redistributing it on every confirmed melt', async () => {
+  it('updates the same frost bands after each confirmed melt and preserves the card header', async () => {
     const onOpen = vi.fn();
     const onMelt = vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(1).mockResolvedValueOnce(0);
     const frozen = note('snow');
     const feed = (frostLayers: number) => <NotesFeed notes={[{ ...frozen, frostLayers }]} onOpen={onOpen} onMelt={onMelt} />;
     const { container, rerender } = render(feed(3));
-    const crystals = () => Array.from(container.querySelectorAll('[data-frost-crystal]'));
-    const initial = crystals();
-    expect(initial.length).toBeGreaterThan(0);
-    let positions = initial.map(flake => flake.getAttribute('style'));
+    const button = screen.getByRole('button');
+    const frost = container.querySelector('[data-frost-layer]');
+    const bands = Array.from(frost!.querySelectorAll('canvas'));
+    expect(bands).toHaveLength(2);
+    expect(button.parentElement).toHaveStyle('--card-snow-space: 39px');
 
     for (const layers of [2, 1, 0]) {
-      await act(async () => { fireEvent.click(screen.getByRole('button')); });
+      await act(async () => { fireEvent.click(button); });
       rerender(feed(layers));
-      const moved = crystals();
-      expect(moved).toHaveLength(initial.length);
-      moved.forEach((flake, index) => {
-        expect(flake).toBe(initial[index]);
-        expect(flake.getAttribute('style')).not.toBe(positions[index]);
-      });
-      positions = moved.map(flake => flake.getAttribute('style'));
+      expect(frost).toHaveAttribute('data-frost-layer', String(layers));
+      frost!.querySelectorAll('canvas').forEach((band, index) => expect(band).toBe(bands[index]));
+      expect(button.parentElement).toHaveStyle('--card-snow-space: 39px');
     }
 
-    expect(container.querySelector('[data-frost-corner]')).toHaveAttribute('data-frost-corner', '0');
     expect(onOpen).not.toHaveBeenCalled();
   });
   it('opens a fully thawed card normally', () => {
