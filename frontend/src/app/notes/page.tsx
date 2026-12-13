@@ -288,7 +288,7 @@ function NotesContent() {
           <button type="button" className={styles.quickCapture} onClick={() => go('/notes?compose=1')} aria-label="打开快速记录">
             <span className={styles.captureIcon}><PencilLine size={16} /></span><span>记下一个想法…</span><Plus size={17} />
           </button>
-          {entry}
+          <div className={styles.discoverySlot}>{entry}</div>
           <div className={styles.listTools}>
             <h2>{query ? '搜索结果' : '最近记录'} <span>已加载 {listNotes.length} 条</span></h2>
             {renderSearchBox()}

@@ -20,6 +20,16 @@ const props = {
 };
 
 describe('chat history workspace', () => {
+  it('distinguishes pending history, local results and a confirmed empty account', () => {
+    const view = render(<ChatHistoryPanel {...props} embedded sessions={[]} historyStatus="loading" />);
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载对话历史');
+    expect(screen.queryByText('还没有聊天记录')).toBeNull();
+    view.rerender(<ChatHistoryPanel {...props} embedded historyStatus="loading" />);
+    expect(screen.getByText('膝盖健康咨询')).toBeInTheDocument();
+    view.rerender(<ChatHistoryPanel {...props} embedded sessions={[]} historyStatus="ready" />);
+    expect(screen.getByText('还没有聊天记录')).toBeInTheDocument();
+  });
+
   it('selects only the current search results and keeps that selection when the search changes', () => {
     const select = vi.fn();
     const remove = vi.fn();

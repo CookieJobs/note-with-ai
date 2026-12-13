@@ -32,16 +32,17 @@ export default function NotesCalendar({ userId, version }: { userId: string | nu
           <button type="button" className={styles.iconButton} aria-label="下个月" disabled={month >= thisMonth} onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={15} /></button>
         </div>
       </div>
-      {loading ? <p className={styles.calendarStatus} role="status">正在加载统计…</p> : error ? <div className={styles.error} role="alert">{error}<button type="button" className={styles.button} onClick={() => void retry()}>重试月历</button></div> : data ? <>
-        <dl className={styles.calendarStats}>
-          <div><dt>{month === thisMonth ? '本月笔记' : '当月笔记'}</dt><dd>{data.noteCount}</dd></div>
-          <div><dt>记录天数</dt><dd>{data.recordedDayCount}</dd></div>
+      {error ? <div className={styles.error} role="alert">{error}<button type="button" className={styles.button} onClick={() => void retry()}>重试月历</button></div> : loading || data ? <>
+        <dl className={styles.calendarStats} aria-busy={loading}>
+          <div><dt>{month === thisMonth ? '本月笔记' : '当月笔记'}</dt><dd>{data?.noteCount ?? '—'}</dd></div>
+          <div><dt>记录天数</dt><dd>{data?.recordedDayCount ?? '—'}</dd></div>
         </dl>
         <div className={styles.calendarGrid} role="group" aria-label={month + '记录日历'}>
           {['一', '二', '三', '四', '五', '六', '日'].map(day => <span className={styles.weekday} key={day}>{day}</span>)}
           {monthGrid(month).map((day, index) => {
             if (!day) return <span key={'blank-' + index} aria-hidden="true" />;
             const count = counts.get(day) ?? 0;
+            if (!data) return <span key={day} className={styles.calendarDay} aria-hidden="true">{Number(day.slice(8))}</span>;
             const level = heatLevels.reduce((level, { minimum }, index) => count >= minimum ? index : level, 0);
             const dayNumber = Number(day.slice(8));
             const isToday = day === today;

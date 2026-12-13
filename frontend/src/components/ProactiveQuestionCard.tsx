@@ -58,7 +58,7 @@ export default function ProactiveQuestionCard({ question, onAnswer, onDismiss, n
     }
     navigation?.onNavigate(index);
   };
-  return <section className={styles.proactiveQuestion} aria-labelledby={labelId}>
+  return <section data-workspace-reveal="" className={styles.proactiveQuestion} aria-labelledby={labelId}>
     <div className={styles.proactiveHeader}>
       <div id={labelId} className={styles.proactiveLabel}>
         <span className={styles.proactiveMark}><MessageCircle size={16} aria-hidden="true" /></span>

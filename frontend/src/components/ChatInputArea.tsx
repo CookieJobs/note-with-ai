@@ -95,7 +95,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
     styles.inputContainer,
     centered && styles.inputContainerCentered,
     usesOpeningLayout && styles.inputContainerStableOpening,
-    "flex flex-col items-center transition-all duration-300"
+    "flex flex-col items-center"
   );
 
   return (

@@ -485,9 +485,10 @@ function ChatPageContent() {
     onDeleteSession: (event: React.MouseEvent, id: string) => navigationHandlers.current.handleDeleteClick(event, id),
     onDeleteSessions: (ids: string[]) => navigationHandlers.current.requestDelete(ids),
   }), []);
+  const historyStatus: 'ready' | 'error' | 'loading' = sessionsLoaded ? 'ready' : sessionsError && !sessionsLoading ? 'error' : 'loading';
   const chatNavigation = useMemo(() => ({
-    sessions: nonEmptySessions, currentSessionId, isClient, ...stableNavigation,
-  }), [nonEmptySessions, currentSessionId, isClient, stableNavigation]);
+    sessions: nonEmptySessions, currentSessionId, isClient, historyStatus, ...stableNavigation,
+  }), [nonEmptySessions, currentSessionId, isClient, historyStatus, stableNavigation]);
   useEffect(() => registerChatNavigation?.(chatNavigation), [registerChatNavigation, chatNavigation]);
 
   useEffect(() => {
@@ -789,6 +790,7 @@ function ChatPageContent() {
           sessions={nonEmptySessions}
           currentSessionId={currentSessionId}
           isClient={isClient}
+          historyStatus={historyStatus}
           isOpen={isMobileSidebarOpen}
           onClose={() => setIsMobileSidebarOpen(false)}
           onSessionSelect={selectSession}

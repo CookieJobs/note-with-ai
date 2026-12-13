@@ -324,11 +324,8 @@ export const useChatSession = (userId?: string): UseChatSessionReturn => {
     // A new identity owns a separate cache and history request lifecycle.
     setSessions(parsed);
     
-    // 添加防抖，避免频繁加载服务器会话
-    const timer = setTimeout(() => {
-      console.log('🟠 延迟加载服务器会话');
-      loadSessionsFromDB(userId, parsed);
-    }, 1000); // 延迟1秒加载
+    // Defer one task so Strict Mode cleanup can cancel a replayed read.
+    const timer = setTimeout(() => { void loadSessionsFromDB(userId, parsed); }, 0);
     
     return () => { clearTimeout(timer); active.current = false; historyRequest.current = null; };
   }, [userId]);

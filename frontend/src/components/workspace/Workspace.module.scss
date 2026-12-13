@@ -134,6 +134,23 @@ button.backControl {
 .root[data-note-editor-active='true'] {
   .skip, .topbar .expand { display: none; }
 }
+.main[data-switching] {
+  .content, .topbarBack, .topbarActions { display: none; }
+}
+// Fast transitions finish before transient loading text becomes visible.
+@keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
+.root [data-workspace-reveal] { animation: reveal 150ms ease-out; }
+.root [data-workspace-loading], .tabLoading { animation: reveal 100ms ease-out 100ms backwards; }
+.tabLoading {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--ws-secondary);
+  font-size: 14px;
+}
 .content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; outline: none; }
 // 未迁移页面继续保留完整滚动与操作范围，S2/S3 再迁移它们自己的构图。
 .content[data-page='profile'], .content[data-page='inspiration'] { overflow-y: auto; }

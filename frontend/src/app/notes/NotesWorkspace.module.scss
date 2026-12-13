@@ -23,7 +23,7 @@
   .date { color: var(--ws-muted); font-size: 12px; }
 }
 button.quickCapture {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; margin: 4px 0 34px;
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; margin: 4px 0 0;
   padding: 0 16px; border: 1px solid var(--ws-line); border-radius: var(--ws-radius-input); background: var(--ws-surface); box-shadow: var(--ws-shadow); color: var(--ws-secondary); text-align: left; font-size: 14px;
   > span:nth-child(2) { flex: 1; }
   > svg { width: 32px; height: 32px; padding: 7px; border-radius: var(--ws-radius-small); color: var(--ws-accent-ink); background: var(--ws-accent-soft); }
@@ -187,6 +187,7 @@ button.editorBack {
 
 /* List-only surfaces. Reading/editor columns and all shared workspace styles stay unchanged. */
 .listPage { width: 100%; max-width: 1800px; margin: 0 auto; padding: 24px 32px 80px; container-type: inline-size; }
+.discoverySlot { min-height: 72px; padding: 10px 0 16px; }
 .listTools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 24px;
   h2 { margin: 0; font-size: 16px; font-weight: 500; }
   h2 span { margin-left: 10px; color: var(--ws-muted); font-size: 12px; font-weight: 400; }
@@ -329,6 +330,6 @@ button.calendarReturn {
 
   &:hover { background: var(--ws-accent-soft); color: var(--ws-accent-ink); }
 }
-.calendarStatus { color: var(--ws-muted); font-size: 12px; }
+
 @media (max-width: 980px) { .listPage { padding-inline: 24px; } }
 @media (max-width: 600px) { .listPage { padding-inline: 18px; } .searchBox { width: 100%; } }

@@ -22,6 +22,7 @@ interface ChatHistoryPanelProps {
   sessions: IChat[];
   currentSessionId: string;
   isClient: boolean;
+  historyStatus?: 'loading' | 'error' | 'ready';
   embedded?: boolean;
   isOpen?: boolean;
   onClose?: () => void;
@@ -36,6 +37,7 @@ export default function ChatHistoryPanel({
   sessions,
   currentSessionId,
   isClient,
+  historyStatus = 'ready',
   isOpen = false,
   onClose = () => {},
   onSessionSelect,
@@ -43,6 +45,7 @@ export default function ChatHistoryPanel({
   onDeleteSession,
   onDeleteSessions,
 }: ChatHistoryPanelProps) {
+  const pendingHistory = !isClient || (!sessions.length && historyStatus !== 'ready');
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const [batchMode, setBatchMode] = useState(false);
@@ -137,7 +140,7 @@ export default function ChatHistoryPanel({
         <div className={styles.listHeading}>
           <h2>你的聊天</h2>
           <div className={styles.headingActions}>
-            <span>{sessions.length}</span>
+            <span>{pendingHistory ? '—' : sessions.length}</span>
             {(batchMode || (isClient && sessions.length > 0)) && (
               <button
                 type="button"
@@ -177,8 +180,8 @@ export default function ChatHistoryPanel({
           </div>
         )}
         <nav className={styles.list} aria-label="历史对话">
-          {!isClient ? (
-            <p className={styles.empty}>正在加载聊天…</p>
+          {pendingHistory ? (
+            <p className={styles.empty} data-workspace-loading="" role="status">{historyStatus === 'error' ? '对话历史加载失败' : '正在加载对话历史…'}</p>
           ) : visibleSessions.length === 0 ? (
             <div className={styles.empty}>
               <p>{query.trim() ? '没有找到这个话题' : '还没有聊天记录'}</p>

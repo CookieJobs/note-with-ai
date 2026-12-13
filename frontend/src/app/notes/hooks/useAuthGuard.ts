@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 type UseAuthGuardOptions<TUser> = {
   isAuthenticated: () => boolean;
@@ -15,7 +15,7 @@ export function useAuthGuard<TUser = any>({
 }: UseAuthGuardOptions<TUser>) {
   const [user, setUser] = useState<TUser | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isAuthenticated()) {
       routerPush(redirectTo);
       return;

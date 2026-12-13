@@ -6,8 +6,9 @@ Note: 修改时同步本目录 README。
 */
 'use client';
 
+import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type MouseEvent, type ReactNode } from 'react';
 import { ChevronDown, FileText, LogOut, MessageCircle, PanelLeft, Plus, Settings, Sparkles, UserRound } from 'lucide-react';
 import BrandIcon from '../brand/BrandIcon';
 import { getUser, logout, type User } from '../../utils/auth';
@@ -37,6 +38,29 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
   const navigation = useWorkspaceNavigation();
   const { preferences, setPreferences, storageError, theme } = useWorkspacePreferences();
   const [user, setUser] = useState<User | null>(null);
+  const router = useRouter();
+  const [switching, startSwitch] = useTransition();
+  const [destination, setDestination] = useState<typeof links[number] | null>(null);
+  const loadingTab = switching && destination?.href !== pathname ? destination : null;
+  const visiblePath = loadingTab?.href ?? pathname;
+
+  useEffect(() => {
+    if (!user?.id || pathname !== '/notes' || !router.prefetch) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (connection?.saveData) return;
+    const warmTabs = () => {
+      for (const { href } of links) {
+        if (href !== pathname) router.prefetch(href);
+      }
+    };
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(warmTabs);
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(warmTabs, 300);
+    return () => window.clearTimeout(timer);
+  }, [pathname, router, user?.id]);
+
   const isProfile = pathname.startsWith('/profile');
   const { recentNotes, setRecentNotes, status: recentStatus, retry: retryRecentNotes } = useWorkspaceRecentNotes(user?.id ?? null, isProfile ? pathname : null);
   const [count, setCount] = useState(0);
@@ -175,7 +199,18 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
     if (!link || link.target === '_blank' || link.hasAttribute('download')) return;
     const url = new URL(link.href, window.location.href);
     if (url.origin !== window.location.origin || link.getAttribute('href')?.startsWith('#')) return;
-    event.preventDefault(); navigate(`${url.pathname}${url.search}${url.hash}`); setDrawerOpen(false);
+    event.preventDefault();
+    setDrawerOpen(false);
+    const tab = links.find(item => item.href === url.pathname);
+    if (tab && !url.search && !url.hash && link.hasAttribute('data-workspace-tab')) {
+      requestAction(() => {
+        // Keep the selection urgent. Only the router update may suspend.
+        setDestination(tab);
+        startSwitch(() => router.push(tab.href));
+      });
+    } else {
+      navigate(`${url.pathname}${url.search}${url.hash}`);
+    }
   };
 
   return <WorkspaceContext.Provider value={context}>
@@ -184,9 +219,9 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
       <button type="button" className={styles.scrim} tabIndex={-1} aria-label="关闭侧栏" aria-hidden={!drawerOpen || undefined} onClick={() => setDrawerOpen(false)} />
       <aside className={styles.sidebar} ref={sidebarRef} aria-label="工作区侧栏" aria-hidden={narrow && !drawerOpen || undefined} role={narrow && drawerOpen ? 'dialog' : undefined} aria-modal={narrow && drawerOpen || undefined}>
         <div className={styles.brandRow}><a href="/notes" className={styles.brand} aria-label="NoteWithAI 笔记首页"><span className={styles.brandMark}><BrandIcon size={29} /></span><span className={styles.expandedLabel}>NoteWithAI</span></a><button type="button" className={`${styles.iconButton} ${styles.collapse}`} aria-label="收起侧栏" onClick={collapseSidebar}><PanelLeft size={18} /></button></div>
-        {isProfile && <a href="/notes?compose=1" className={styles.newNote}><Plus size={18} strokeWidth={1.75} /><span className={styles.expandedLabel}>新建笔记</span></a>}
-        <nav aria-label="主导航" className={styles.mainNav}>{links.map(({ href, label: itemLabel, Icon }) => <a key={href} href={href} title={itemLabel} aria-label={itemLabel} aria-current={pathname.startsWith(href) ? 'page' : undefined}><Icon size={18} strokeWidth={1.75} /><span className={styles.expandedLabel}>{itemLabel}</span>{href === '/inspiration' && count > 0 && <span className={styles.badge} aria-label={`${count} 条新灵感`}>{count > 99 ? '99+' : count}</span>}</a>)}</nav>
-        {pathname.startsWith('/chat') ? (
+        {isProfile && !loadingTab && <a href="/notes?compose=1" className={styles.newNote}><Plus size={18} strokeWidth={1.75} /><span className={styles.expandedLabel}>新建笔记</span></a>}
+        <nav aria-label="主导航" className={styles.mainNav}>{links.map(({ href, label: itemLabel, Icon }) => <a key={href} data-workspace-tab="" href={href} title={itemLabel} aria-label={itemLabel} aria-current={visiblePath.startsWith(href) ? 'page' : undefined}><Icon size={18} strokeWidth={1.75} /><span className={styles.expandedLabel}>{itemLabel}</span>{href === '/inspiration' && count > 0 && <span className={styles.badge} aria-label={`${count} 条新灵感`}>{count > 99 ? '99+' : count}</span>}</a>)}</nav>
+        {visiblePath.startsWith('/chat') ? (
           <section className={styles.chatSection} aria-label="对话历史">
             <button
               type="button"
@@ -208,16 +243,16 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
                   onNewSession={() => { void chatNavigation.onNewSession(); setDrawerOpen(false); }}
                   onClose={() => setDrawerOpen(false)}
                 />
-              ) : <p>正在加载对话历史…</p>}
+              ) : <p data-workspace-loading="">正在加载对话历史…</p>}
             </div>
           </section>
-        ) : pathname.startsWith('/notes') ? (
+        ) : visiblePath.startsWith('/notes') ? (
           <section className={`${styles.notesCalendar} ${styles.expandedLabel}`} aria-label="记录月历">
             <div className={styles.notesCalendarScroll}>
               <NotesCalendar userId={user?.id ?? null} version={notesCalendarVersion} />
             </div>
           </section>
-        ) : isProfile ? (
+        ) : isProfile && !loadingTab ? (
           <section className={`${styles.recent} ${styles.expandedLabel}`} aria-label="最近笔记">
             <h2>最近笔记</h2>
             {recentNotes.length ? <div>{recentNotes.map(note => <a key={note.id} href={note.href} title={note.title}>{note.title}</a>)}</div> : recentStatus === 'error' ? <>
@@ -231,12 +266,18 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
           <button ref={accountRef} type="button" className={styles.accountButton} aria-label="账户菜单" aria-expanded={accountOpen} aria-controls="workspace-account-menu" onClick={() => setAccountOpen(value => !value)}><WorkspaceAvatar user={user} /><span className={`${styles.accountCopy} ${styles.expandedLabel}`}><strong>{user?.username || '我的账户'}</strong><small>个人工作区</small></span><ChevronDown size={15} className={styles.expandedLabel} /></button>
         </div>
       </aside>
-      <div className={styles.main}>
+      <div className={styles.main} data-switching={loadingTab ? true : undefined}>
         <header className={styles.topbar}><button type="button" className={`${styles.iconButton} ${styles.expand}`} aria-label="展开侧栏" onClick={expandSidebar}><PanelLeft size={19} /></button>
           <div className={styles.topbarBack} ref={setTopbarBack} />
           <div className={styles.topbarActions} ref={setTopbarActions} />
         </header>
-        <div id="workspace-content" tabIndex={-1} className={styles.content} data-page={pathname.split('/')[1]}>{children}</div>
+        <div id="workspace-content" tabIndex={-1} className={styles.content} data-page={visiblePath.split('/')[1]} aria-busy={loadingTab ? true : undefined}>
+          {children}
+        </div>
+        {loadingTab && <div className={styles.tabLoading} role="status">
+          <loadingTab.Icon size={26} strokeWidth={1.6} aria-hidden />
+          正在加载{loadingTab.label}…
+        </div>}
       </div>
       <WorkspaceSettings open={settingsOpen} initialTab={settingsTab} onClose={closeSettings} returnFocus={restoreSettingsFocus} preferences={preferences} setPreferences={setPreferences} storageError={storageError} />
       <WorkspaceAccountDialogs kind={accountDialog} user={user} onClose={() => { accountDialogKindRef.current = null; setAccountDialog(null); }} onSaved={updateAccount} returnFocus={accountDialogFocus} />

@@ -438,7 +438,9 @@ function InspirationContent({ user, controller }: { user: User | null; controlle
 
           <section className={styles.actionSection} aria-label="手动研究灵感">
             {requesting && <p className={styles.progress} role="status">正在阅读近期主题并检索公开来源，请稍候。</p>}
-            {loading && <p className={styles.progress} role="status">正在加载最近的灵感…</p>}
+            {loading && !item && <div data-workspace-loading="" className={styles.articlePlaceholder} role="status" aria-label="正在加载最近的灵感">
+              <span /><span /><span /><span /><span />
+            </div>}
             {!loading && message && (
               <p className={message.kind === 'error' ? styles.errorMessage : styles.emptyMessage} role="status" aria-live="polite">
                 {message.text}
@@ -455,7 +457,7 @@ function InspirationContent({ user, controller }: { user: User | null; controlle
           </> : <p className={styles.progress} role="status">正在读取灵感…</p>}
         </div>}
         {!isHistory && item && (
-          <article className={styles.researchCard} aria-labelledby="inspiration-headline">
+          <article data-workspace-reveal="" className={styles.researchCard} aria-labelledby="inspiration-headline">
             <div className={styles.articleMeta}><p className={styles.topicLabel}>{item.topicLabel}</p><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('zh-CN')}</time></div>
             <h1 id="inspiration-headline" ref={readerHeading} tabIndex={-1} className={styles.headline}>{item.headline}</h1>
             <p className={styles.brief}>{renderBrief(item.brief, item)}</p>

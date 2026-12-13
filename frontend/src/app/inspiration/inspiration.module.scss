@@ -26,6 +26,15 @@ button.researchButton { flex-shrink: 0; min-height: 36px; padding: 8px 14px; bor
 .progress, .emptyMessage, .errorMessage { margin: 10px 0 0; font-size: 13px; line-height: 1.7; }
 .progress, .emptyMessage { color: var(--ws-muted, #6f6f6f); }
 .errorMessage { color: var(--ws-danger, #b3261e); }
+.articlePlaceholder {
+  display: grid;
+  gap: 14px;
+  padding-top: 4px;
+  span { height: 12px; border-radius: 4px; background: var(--ws-subtle, #f4f4f4); }
+  span:first-child { width: 18%; }
+  span:nth-child(2) { width: 66%; height: 26px; margin: 6px 0 14px; }
+  span:last-child { width: 45%; }
+}
 .researchCard { padding: 2px 0 0; }
 .articleMeta { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; color: var(--ws-muted, #6f6f6f); font-size: 12px;
   time { font-variant-numeric: tabular-nums; }

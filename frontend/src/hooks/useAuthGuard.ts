@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { isAuthenticated, getUser, User } from '../utils/auth';
 
@@ -7,12 +7,8 @@ export const useAuthGuard = () => {
   const [user, setUser] = useState<User | null>(null);
   const [isClient, setIsClient] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setIsClient(true);
-  }, []);
-
-  useEffect(() => {
-    if (!isClient) return;
 
     if (!isAuthenticated()) {
       router.push('/auth');
@@ -25,7 +21,7 @@ export const useAuthGuard = () => {
     } else {
       router.push('/auth');
     }
-  }, [isClient, router]);
+  }, [router]);
 
   return { user, isClient };
 };

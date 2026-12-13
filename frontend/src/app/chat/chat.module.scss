@@ -291,16 +291,6 @@ Note: Keep this file limited to classes used by the chat page and its direct cha
     padding-block-end: 8px;
     scrollbar-gutter: stable both-edges;
   }
-
-  // With no Echo card, keep the composer centered even when a legacy suggestion or feedback is visible below.
-  &:not(:has(> .suggestionSlot > .proactiveQuestion)) {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
-    padding-block: 16px;
-
-    > .composerGroup { grid-row: 2; }
-    > .suggestionSlot { grid-row: 3; align-self: stretch; }
-  }
 }
 
 .emptyContainer .composer {

@@ -18,6 +18,7 @@ export type WorkspaceChatNavigation = {
   sessions: IChat[];
   currentSessionId: string;
   isClient: boolean;
+  historyStatus?: 'loading' | 'error' | 'ready';
   onSessionSelect: (id: string) => void;
   onNewSession: () => void | Promise<void>;
   onDeleteSession: (event: MouseEvent, id: string) => void;

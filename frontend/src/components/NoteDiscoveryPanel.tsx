@@ -219,14 +219,14 @@ export default function NoteDiscoveryPanel({ userId, enabled = true, onSession, 
   const visible = data?.items.filter(item => item.status === 'ready' && !intents.values[item.id]?.feedback && !intents.values[item.id]?.stale) || [];
   const featured = visible[0];
   const compactEntry = (data?.available || error) ? <section ref={!location ? region : undefined}
-    className={styles.compact} aria-label="从你的笔记继续">
+    data-workspace-reveal="" className={styles.compact} aria-label="从你的笔记继续">
     <button type="button" className={styles.compactMain} data-discovery-open={featured?.id ?? ''}
       aria-label={featured ? `查看发现：${featured.title}` : undefined}
       onClick={() => featured ? open(readerPrefix + encodeURIComponent(featured.id), featured.id) : open(settingsHash)}>
       <Sparkles size={18} aria-hidden="true" />
       <span className={styles.compactCopy}>
         <span className={styles.compactLabel}>从你的笔记继续</span>
-        {featured && <strong>{featured.title}</strong>}
+        {featured && <strong title={featured.title}>{featured.title}</strong>}
       </span>
       <span className={styles.compactAction}>{featured ? '查看发现' : '打开发现'} <ArrowRight size={14} aria-hidden="true" /></span>
     </button>

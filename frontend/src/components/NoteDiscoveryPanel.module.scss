@@ -95,7 +95,7 @@
 
 .compact {
   display: flex;
-  margin: -24px 0 28px;
+  margin: 0;
   padding: 3px;
   border: 1px solid var(--ws-line);
   border-radius: var(--ws-radius-input);
@@ -121,18 +121,19 @@
   align-items: center;
   text-align: left;
   gap: 10px;
-  padding: 10px 14px;
-  min-height: 46px;
+  padding: 6px 14px;
+  min-height: 38px;
 }
 .compactCopy {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: baseline;
   gap: 2px 12px;
-  strong { min-width: 0; color: var(--ws-ink); font-size: 14px; overflow-wrap: anywhere; }
+  strong { min-width: 0; color: var(--ws-ink); font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
-.compactLabel { color: var(--ws-secondary); font-size: 13px; }
+.compactLabel { flex-shrink: 0; color: var(--ws-secondary); font-size: 13px; }
 .compactAction { display: flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; }
 @media (max-width: 540px) {
+  .compactCopy:has(strong) .compactLabel { display: none; }
   .compactMain { gap: 8px; padding-inline: 10px; }
 }

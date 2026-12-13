@@ -4,7 +4,7 @@ vi.mock('../../services/proactiveQuestions', () => ({
 }));
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WorkspaceRoot from './WorkspaceRoot';
 import { useWorkspace, type WorkspaceChatNavigation, type WorkspaceContextValue, type WorkspaceRecentNote } from './WorkspaceContext';
@@ -46,6 +46,48 @@ beforeEach(() => {
   readUser.mockImplementation(() => JSON.parse(localStorage.getItem('user') || 'null'));
   unread.mockResolvedValue(0);
   fetchNotes.mockResolvedValue(notesReply([]));
+});
+
+describe('首次切换主导航', () => {
+  it('路由阻塞时立即选中目标，连续点击以后一次为准', async () => {
+    let resume!: () => void;
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    let ready = false;
+    function DelayedRoute() {
+      const [route, setRoute] = useState('/notes');
+      push.mockImplementation(setRoute);
+      if (route !== '/notes' && !ready) throw wait;
+      pathname.mockReturnValue(route);
+      return <WorkspaceRoot><main>{route}</main></WorkspaceRoot>;
+    }
+    render(<Suspense fallback={null}><DelayedRoute /></Suspense>);
+    for (const name of ['AI 对话', '灵感']) {
+      const link = screen.getByRole('link', { name });
+      fireEvent.click(link);
+      expect(link).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByRole('status')).toHaveTextContent('正在加载' + name);
+      expect(document.querySelector('#workspace-content')).toHaveAttribute('aria-busy', 'true');
+    }
+    await act(async () => { ready = true; resume(); await wait; });
+    expect(screen.getByRole('main')).toHaveTextContent('/inspiration');
+    expect(screen.queryByRole('status')).toBeNull();
+    push.mockReset();
+  });
+
+  it('用户确认离开草稿前保持笔记选中', () => {
+    render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
+    workspaceValue!.registerEditor({
+      isDirty: () => true, isSaving: () => false, save: async () => false, discard: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole('link', { name: 'AI 对话' }));
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: '笔记' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('link', { name: '灵感' }));
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(push).toHaveBeenCalledWith('/inspiration');
+  });
 });
 
 describe('轻量最近笔记投影', () => {
