@@ -8,7 +8,7 @@ Note: 修改时同步本目录 README。
 
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type MouseEvent, type ReactNode } from 'react';
 import { ChevronDown, FileText, LogOut, MessageCircle, PanelLeft, Plus, Settings, Sparkles, UserRound } from 'lucide-react';
 import BrandIcon from '../brand/BrandIcon';
 import { getUser, logout, type User } from '../../utils/auth';
@@ -179,9 +179,47 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
   const [topbarActions, setTopbarActions] = useState<HTMLDivElement | null>(null);
   const context = useMemo(() => ({ navigate, requestAction, registerEditor, setRecentNotes, user, openSettings, openAccountDialog, registerChatNavigation, inspirationSettings, refreshNotesCalendar, topbarBack, topbarActions, setNoteEditorActive }), [navigate, requestAction, registerEditor, setRecentNotes, user, openSettings, openAccountDialog, registerChatNavigation, inspirationSettings, refreshNotesCalendar, topbarBack, topbarActions]);
   const closeSettings = () => { setSettingsOpen(false); };
+  const mainRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const previousBounds = useRef<DOMRect | null>(null);
+
+  // Capture the visible position even when reversing an unfinished transition.
+  const setCollapsed = (collapsed: boolean) => {
+    if (!narrow) {
+      previousBounds.current = contentRef.current?.getBoundingClientRect() ?? null;
+      setSidebarMotion('desktop');
+    }
+    setPreferences(previous => ({ ...previous, collapsed }));
+  };
+  useLayoutEffect(() => {
+    const before = previousBounds.current;
+    previousBounds.current = null;
+    const main = mainRef.current;
+    const content = contentRef.current;
+    if (!before?.width || !main || !content || narrow || preferences.reduceMotion ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches || !main.animate) return;
+
+    // Lay out the feed once at its destination. Include the optional topbar in the offset.
+    const after = content.getBoundingClientRect();
+    if (!after.width) return;
+    // CSS shortens a transition when the user reverses it mid-flight.
+    const transition = sidebarRef.current?.getAnimations().find(
+      item => 'transitionProperty' in item && item.transitionProperty === 'width',
+    );
+    const duration = transition?.effect?.getComputedTiming().duration;
+    if (typeof duration !== 'number' || duration < 1) return;
+    const animation = main.animate([
+      { transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scaleX(${before.width / after.width})` },
+      { transform: 'none' },
+    ], {
+      duration,
+      easing: getComputedStyle(main).getPropertyValue('--ws-sidebar-easing').trim(),
+    });
+    return () => animation.cancel();
+  }, [preferences.collapsed, preferences.reduceMotion, narrow]);
+
   const collapseSidebar = () => {
-    if (!narrow) setSidebarMotion('desktop');
-    setPreferences(previous => ({ ...previous, collapsed: true }));
+    setCollapsed(true);
     setDrawerOpen(false);
   };
   const expandSidebar = () => {
@@ -189,8 +227,7 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
       setSidebarMotion('drawer');
       setDrawerOpen(true);
     } else {
-      setSidebarMotion('desktop');
-      setPreferences(previous => ({ ...previous, collapsed: false }));
+      setCollapsed(false);
     }
   };
   const interceptLink = (event: MouseEvent<HTMLDivElement>) => {
@@ -266,12 +303,12 @@ export default function WorkspaceShell({ pathname, children }: { pathname: strin
           <button ref={accountRef} type="button" className={styles.accountButton} aria-label="账户菜单" aria-expanded={accountOpen} aria-controls="workspace-account-menu" onClick={() => setAccountOpen(value => !value)}><WorkspaceAvatar user={user} /><span className={`${styles.accountCopy} ${styles.expandedLabel}`}><strong>{user?.username || '我的账户'}</strong><small>个人工作区</small></span><ChevronDown size={15} className={styles.expandedLabel} /></button>
         </div>
       </aside>
-      <div className={styles.main} data-switching={loadingTab ? true : undefined}>
+      <div ref={mainRef} className={styles.main} data-switching={loadingTab ? true : undefined}>
         <header className={styles.topbar}><button type="button" className={`${styles.iconButton} ${styles.expand}`} aria-label="展开侧栏" onClick={expandSidebar}><PanelLeft size={19} /></button>
           <div className={styles.topbarBack} ref={setTopbarBack} />
           <div className={styles.topbarActions} ref={setTopbarActions} />
         </header>
-        <div id="workspace-content" tabIndex={-1} className={styles.content} data-page={visiblePath.split('/')[1]} aria-busy={loadingTab ? true : undefined}>
+        <div ref={contentRef} id="workspace-content" tabIndex={-1} className={styles.content} data-page={visiblePath.split('/')[1]} aria-busy={loadingTab ? true : undefined}>
           {children}
         </div>
         {loadingTab && <div className={styles.tabLoading} role="status">
