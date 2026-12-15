@@ -22,6 +22,13 @@ describe('note reference display', () => {
     expect(noteReferenceDisplay({ contentText: '[图片]', contentJson: { type: 'doc', content: [{ type: 'image', attrs: { src: '/local' } }] } }).firstImageSrc).toBe('/local');
   });
 
+  it('does not load external image syntax from literal text in a document or a text-only reference', () => {
+    const contentText = '![example](https://example.invalid/demo)';
+    expect(noteReferenceDisplay({ contentText, contentJson: { type: 'doc' } }).firstImageSrc).toBeUndefined();
+    expect(noteReferenceDisplay({ excerpt: contentText, sourceType: 'text' }).firstImageSrc).toBeUndefined();
+    expect(noteReferenceDisplay({ contentText }).firstImageSrc).toBe('https://example.invalid/demo');
+  });
+
   it('ignores invalid and synthetic legacy care dates', () => {
     expect(noteReferenceDisplay({ createdAt: 'invalid' }).dateLabel).toBeNull();
     expect(noteReferenceDisplay({ matchType: 'care_source', createdAt: '2026-10-12T16:30:00.000Z' }).dateLabel).toBeNull();

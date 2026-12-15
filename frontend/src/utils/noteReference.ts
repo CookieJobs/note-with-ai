@@ -47,7 +47,9 @@ export function noteReferenceDisplay(input: NoteReferenceInput) {
     if (Array.isArray(node.content)) node.content.forEach(walk);
   };
   walk(input.contentJson);
-  const markupImageSrc = /!\[[^\]]*\]\(([^)]+)\)/u.exec(source)?.[1] || /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/iu.exec(source)?.[1];
+  // Imported literal text may contain Markdown or HTML examples. Only infer
+  // thumbnails for legacy bodies without authoritative document metadata.
+  const markupImageSrc = input.contentJson || input.sourceType === 'text' ? undefined : /!\[[^\]]*\]\(([^)]+)\)/u.exec(source)?.[1] || /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/iu.exec(source)?.[1];
   const firstImageSrc = input.firstImageSrc || jsonImageSrc || markupImageSrc;
   const imageCount = input.imageCount || jsonImageCount || (markupImageSrc ? 1 : 0);
   const hasImage = input.sourceType === 'image' || input.sourceType === 'mixed' || !!firstImageSrc || imageCount > 0;
