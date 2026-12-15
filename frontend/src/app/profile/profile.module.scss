@@ -1,5 +1,13 @@
 .page { width: 100%; color: var(--ws-ink, #0d0d0d); }
-.container { width: min(100%, 880px); margin: 0 auto; padding: 30px 40px 64px; }
+.pageHeader, .container { width: min(100%, 880px); margin-inline: auto; padding-inline: 40px; }
+.pageHeader { padding-top: 16px; }
+.container { padding-block: 16px 64px; }
+button.backButton {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px;
+  margin-inline-start: -10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--ws-secondary, #525252); font-size: 13px;
+  &:hover { background: var(--ws-hover, #f7f7f7); color: var(--ws-ink, #0d0d0d); }
+}
 .profileHeader { display: flex; align-items: center; gap: 18px; padding: 12px 0 28px; }
 .avatar { display: grid; place-items: center; width: 64px; height: 64px; flex-shrink: 0; overflow: hidden; border-radius: 50%; background: var(--ws-accent-soft, #edf3fc); color: var(--ws-accent-ink, #1d5bc0); font-size: 22px; font-weight: 600; }
 .avatarImg { width: 100%; height: 100%; object-fit: cover; }
@@ -28,13 +36,10 @@ button.aiGroupToggle { display: grid; place-items: center; width: 28px; height: 
 .historyLabel { display: inline-flex; margin: 0 0 14px; padding: 4px 9px; border-radius: 20px; font-size: 11px; color: var(--ws-secondary, #525252); background: var(--ws-bg, #fff); }
 .analysisError { margin: 0 0 12px; color: var(--ws-danger, #b3261e); font-size: 13px; }
 .stateMessage { font-size: 13px; line-height: 1.8; color: var(--ws-secondary, #525252); margin: 8px 0; p { margin: 0 0 8px; } }
-.accountList { border-top: 1px solid var(--ws-line, #e7e7e7); }
-.accountRow { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 56px; border-bottom: 1px solid var(--ws-line, #e7e7e7); font-size: 14px; }
-.accountValue { color: var(--ws-muted, #6f6f6f); font-size: 12px; overflow-wrap: anywhere; text-align: right; }
-button.btnOutlineSm, button.btnGhostSm { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 6px 11px; border: 1px solid var(--ws-line, #e7e7e7); border-radius: 8px; background: var(--ws-bg, #fff); color: var(--ws-secondary, #525252); font-size: 12px; cursor: pointer; white-space: nowrap; &:hover:not(:disabled) { background: var(--ws-hover, #f7f7f7); color: var(--ws-ink, #0d0d0d); } &:disabled { opacity: .5; cursor: wait; } }
+button.btnOutlineSm, button.btnGhostSm { display: inline-flex; gap: 6px; align-items: center; justify-content: center; min-height: 32px; padding: 6px 11px; border: 1px solid var(--ws-line, #e7e7e7); border-radius: 8px; background: var(--ws-bg, #fff); color: var(--ws-secondary, #525252); font-size: 12px; cursor: pointer; white-space: nowrap; &:hover:not(:disabled) { background: var(--ws-hover, #f7f7f7); color: var(--ws-ink, #0d0d0d); } &:disabled { opacity: .5; cursor: wait; } }
 button.btnGhostSm { background: transparent; border-color: transparent; color: var(--ws-accent-ink, #1d5bc0); }
 .page :focus-visible { outline: 2px solid var(--ws-focus, #266fe1); outline-offset: 3px; }
 .loadingPage { display: grid; place-items: center; min-height: 45vh; color: var(--ws-muted, #6f6f6f); font-size: 14px; }
 .skeletonBar { background: var(--ws-active, #e7e7e7); border-radius: 6px; }
-@media (max-width: 1100px) { .container { padding: 24px 28px 48px; } }
-@media (max-width: 640px) { .container { padding: 20px 18px 40px; } .profileHeader { flex-wrap: wrap; gap: 14px; } .userInfo h1 { font-size: 24px; } .sectionGroupHeader { align-items: flex-start; } .expertiseList { grid-template-columns: 1fr; } .aiGroupBody { padding: 18px; } }
+@media (max-width: 1100px) { .pageHeader, .container { padding-inline: 28px; } .container { padding-bottom: 48px; } }
+@media (max-width: 640px) { .pageHeader, .container { padding-inline: 18px; } .pageHeader { padding-top: 8px; } .container { padding-block: 12px 40px; } .profileHeader { flex-wrap: wrap; gap: 14px; } .userInfo h1 { font-size: 24px; } .sectionGroupHeader { align-items: flex-start; } .expertiseList { grid-template-columns: 1fr; } .aiGroupBody { padding: 18px; } }

@@ -27,7 +27,7 @@ vi.mock('./components/NoteWorkspaceEditor', () => ({ default: ({ onCancel }: { o
 vi.mock('./components/RelatedNotesDrawer', () => ({ default: ({ isOpen, onOpenNote }: { isOpen: boolean; onOpenNote: (id: string) => void }) => isOpen ? <aside aria-label="相关笔记"><button onClick={() => onOpenNote('n2')}>另一篇相关笔记</button></aside> : null }));
 
 const note = { _id: 'n1', title: '一条记录', contentText: '真实正文', content: '真实正文', createdAt: '2026-10-24T01:00:00.000Z', revision: 1 } as Note;
-const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: mocks.request, registerEditor: vi.fn(() => vi.fn()), setRecentNotes: vi.fn() };
+const context: WorkspaceContextValue = { openNoteImport: vi.fn(), navigate: vi.fn(), requestAction: mocks.request, registerEditor: vi.fn(() => vi.fn()) };
 const renderPage = () => render(<WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>);
 
 describe('notes list feed integration', () => {
@@ -43,6 +43,28 @@ describe('notes list feed integration', () => {
     mocks.fetch.mockImplementation(async (url: string) => ({ ok: true, json: async () => url.includes('/calendar')
       ? { success: true, data: { month: new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7), timezone:'Asia/Shanghai', noteCount:1, recordedDayCount:1, days:[] } }
       : { success:true, data: {notes:[{...note, _id:'outside', title:'库外匹配记录'}],pageInfo:{hasMore:false,nextCursor:null}} } }));
+  });
+  it('offers writing and import only for a confirmed empty library, then retires both first-use actions', () => {
+    mocks.data = { ...mocks.data, notes: [], hasMoreNotes: false };
+    const view = renderPage();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByText('最近记录')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '导入旧笔记' }));
+    expect(context.openNoteImport).toHaveBeenCalledOnce();
+    expect(mocks.push).not.toHaveBeenCalled();
+    mocks.data.notes = [note];
+    view.rerender(<WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>);
+    expect(screen.queryByRole('button', { name: /导入|写第一篇/ })).toBeNull();
+    expect(screen.getByRole('searchbox')).toBeInTheDocument();
+  });
+  it('offers search recovery, never first-use migration, when a keyword has zero matches', async () => {
+    mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({success:true, data:{notes:[],pageInfo:{hasMore:false,nextCursor:null}}}) });
+    renderPage();
+    fireEvent.change(screen.getByRole('searchbox'), {target: {value:'没有匹配'}});
+    expect(await screen.findByText('没有找到相关笔记')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /导入|写第一篇/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '清除搜索条件' }));
+    expect(await screen.findByRole('button',{name:'阅读笔记：一条记录'})).toBeVisible();
   });
   it('shows the discovery between quick capture and the feed, then opens its server conversation', async () => {
     vi.mocked(noteDiscoveries.list).mockResolvedValue({ items: [{
@@ -63,7 +85,7 @@ describe('notes list feed integration', () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/chat?session=bound', {scroll: false}));
     expect(noteDiscoveries.session).toHaveBeenCalledWith('finding', undefined);
   });
-  it('searches beyond the loaded feed without replacing the recent-note projection', async () => {
+  it('restores and clears a search that finds notes outside the loaded feed', async () => {
     const view=renderPage();
     expect(screen.getByRole('button',{name:'阅读笔记：一条记录'})).toBeInTheDocument();
     const input = screen.getByRole('searchbox',{name:'搜索笔记'});
@@ -71,7 +93,6 @@ describe('notes list feed integration', () => {
     fireEvent.change(input, {target:{value:'匹配'}});
     const result=await screen.findByRole('button',{name:'阅读笔记：库外匹配记录'});
     expect(input).toHaveFocus();
-    expect(context.setRecentNotes).toHaveBeenLastCalledWith([expect.objectContaining({id:'n1'})]);
     fireEvent.click(result);
     expect(mocks.push).toHaveBeenLastCalledWith('/notes?highlight=outside',{scroll:false});
     view.rerender(<WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>);

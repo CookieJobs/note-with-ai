@@ -169,7 +169,7 @@ export function useNotes(user: IUserProfile | null, options: UseNotesOptions = {
     return selected;
   }, [commitNotesWrite]);
 
-  const { data: notes = [], isLoading, isSuccess, error, refetch } = useQuery({
+  const { data: notes = [], isLoading, isFetching, isSuccess, error, refetch } = useQuery({
     queryKey: NOTES_QUERY_KEY,
     queryFn: async ({ signal }) => {
       const requestGeneration = listGenerationRef.current;
@@ -185,8 +185,7 @@ export function useNotes(user: IUserProfile | null, options: UseNotesOptions = {
         }
         return mergeFetchedNotesWithTemporaryNotes(response.data.notes as Note[]);
       }
-      console.warn('⚠️ /api/notes 返回格式错误:', response);
-      return [];
+      throw new Error('笔记列表响应无效');
     },
     enabled: !!user,
   });
@@ -499,6 +498,7 @@ export function useNotes(user: IUserProfile | null, options: UseNotesOptions = {
   return {
     notes,
     isLoading,
+    isFetching,
     isSuccess,
     deleteNote: deleteMutation.mutateAsync,
     createNote,

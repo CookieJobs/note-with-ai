@@ -7,7 +7,7 @@ import NotesPage from './page';
 
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(), push: vi.fn(), replace: vi.fn(), setHref: (_href: string) => {},
-  recent: vi.fn(), create: vi.fn(), notes: [],
+  create: vi.fn(), notes: [],
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push, replace: mocks.replace }), useSearchParams: () => mocks.params }));
 vi.mock('next/dynamic', () => ({ default: (loader: () => Promise<{ default: React.ComponentType }>) => { const Lazy = React.lazy(loader); return (props: Record<string, unknown>) => <Suspense fallback={<p>加载视图</p>}><Lazy {...props} /></Suspense>; } }));
@@ -22,7 +22,7 @@ function Harness() {
   mocks.params = new URLSearchParams(href.split('?')[1]);
   mocks.setHref = setHref;
   const navigation = useWorkspaceNavigation();
-  return <WorkspaceContext.Provider value={{ ...navigation, setRecentNotes: mocks.recent }}>
+  return <WorkspaceContext.Provider value={navigation}>
     <button onClick={() => navigation.navigate('/notes')}>侧栏笔记</button>
     <output aria-label="当前地址">{href}</output>
     <NotesPage />
@@ -91,7 +91,7 @@ describe('compose URL and real workspace navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: '保留草稿并返回' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByTestId('notes-list-scroll')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '打开快速记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '写第一篇笔记' }));
     expect(await screen.findByRole('textbox', { name: '笔记标题' })).toHaveValue('稍后再写');
     expect(mocks.create).not.toHaveBeenCalled();
   });

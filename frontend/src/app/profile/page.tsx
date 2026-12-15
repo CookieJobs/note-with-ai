@@ -1,6 +1,6 @@
 /*
 Input: 共享或独立账户身份、真实统计与画像服务
-Output: 保留认证守卫的个人资料页，等待共享身份初始化并隔离迟到响应
+Output: 独立个人资料视图和工作区返回入口，保留认证守卫与账户数据隔离
 Pos: profile 页面入口；修改时同步 ./README.md。
 */
 'use client';
@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getUser, isAuthenticated, type User } from '../../utils/auth';
 import { getProfileAnalysis, getStats, triggerProfileAnalysis, type ProfileAnalysisResponse, type UserStats } from '../../services/profileService';
-import TopNavigation from '../../components/TopNavigation';
+import { ArrowLeft, Settings } from 'lucide-react';
 import styles from './profile.module.scss';
 import WorkspaceAccountDialogs from './components/WorkspaceAccountDialogs';
 import { useWorkspace, type WorkspaceAccountDialogKind } from '../../components/workspace/WorkspaceContext';
@@ -209,7 +209,16 @@ export default function ProfilePage() {
     if (stored) { try { localStorage.setItem('user', JSON.stringify(JSON.parse(stored).id === updated.id ? { ...JSON.parse(stored), ...updated } : JSON.parse(stored))); } catch {} }
   };
 
-  if (!user) return <div className={styles.page}><TopNavigation /><div className={styles.loadingPage}>正在加载账户资料…</div></div>;
+  const header = (
+    <header className={styles.pageHeader}>
+      <button type="button" className={styles.backButton} onClick={workspace?.returnFromProfile ?? (() => router.replace('/notes'))}>
+        <ArrowLeft size={16} aria-hidden="true" />
+        返回工作区
+      </button>
+    </header>
+  );
+
+  if (!user) return <div className={styles.page}>{header}<main className={styles.loadingPage}>正在加载账户资料…</main></div>;
 
   const insufficient = (profile?.noteCount ?? 0) < 5 || profile?.profileStatus === 'insufficient_data';
   const historic = insufficient || (!profile?.userProfile && Boolean(profile?.historicalProfile));
@@ -219,14 +228,18 @@ export default function ProfilePage() {
 
   return (
     <div className={styles.page}>
-      <TopNavigation />
+      {header}
       <main className={styles.container}>
         <section className={styles.profileHeader} aria-labelledby="account-title">
                 <div className={styles.avatar}>{avatarDisplay.src && avatarDisplay.src !== failedAvatarSrc
                   ? <img src={avatarDisplay.src} alt="" className={styles.avatarImg} onError={() => setFailedAvatarSrc(avatarDisplay.src)} />
                   : <span>{avatarDisplay.initials}</span>}</div>
                 <div className={styles.userInfo}><h1 id="account-title">{user.username || '未设置用户名'}</h1><p>{user.email}</p></div>
-          <button className={styles.btnOutlineSm} onClick={() => openAccountDialog('profile')}>编辑资料</button>
+          {workspace?.openSettings
+            ? <button type="button" className={styles.btnOutlineSm} onClick={() => workspace.openSettings?.('account')}>
+                <Settings size={15} aria-hidden="true" />账户设置
+              </button>
+            : <button className={styles.btnOutlineSm} onClick={() => openAccountDialog('profile')}>编辑资料</button>}
         </section>
         <StatsBar stats={stats} loading={statsLoading} error={statsError} onRetry={() => void loadStats()} />
         <section className={styles.sectionGroup} aria-labelledby="profile-title">
@@ -257,14 +270,6 @@ export default function ProfilePage() {
                 </>}
                 {profile && !displayedProfile && !insufficient && profile.profileStatus !== 'failed' && <p className={styles.stateMessage}>还没有画像数据，可以在笔记达到 5 篇后生成。</p>}
               </div>
-        </section>
-        <section className={styles.sectionGroup} aria-labelledby="account-settings-title">
-          <div className={styles.sectionGroupHeader}><h2 id="account-settings-title" className={styles.sectionGroupTitle}>账户设置</h2></div>
-          <div className={styles.accountList}>
-            <div className={styles.accountRow}><span>邮箱</span><span className={styles.accountValue}>{user.email} · 只读</span></div>
-            <div className={styles.accountRow}><span>密码</span><button className={styles.btnGhostSm} onClick={() => openAccountDialog('password')}>修改密码</button></div>
-            {workspace?.openSettings && <div className={styles.accountRow}><span>外观</span><button className={styles.btnGhostSm} onClick={() => workspace.openSettings?.('appearance')}>外观设置</button></div>}
-          </div>
         </section>
       </main>
       {!workspace && <WorkspaceAccountDialogs kind={accountDialog} user={user} onClose={() => setAccountDialog(null)} onSaved={handleProfileSaved} />}

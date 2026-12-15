@@ -188,6 +188,31 @@ button.editorBack {
 /* List-only surfaces. Reading/editor columns and all shared workspace styles stay unchanged. */
 .listPage { width: 100%; max-width: 1800px; margin: 0 auto; padding: 24px 32px 80px; container-type: inline-size; }
 .discoverySlot { min-height: 72px; padding: 10px 0 16px; }
+// No list filters until the account has something to search.
+.firstNote {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100%; box-sizing: border-box; padding: 48px 24px clamp(64px, 15vh, 170px); text-align: center;
+  h1 { margin: 22px 0 10px; font-size: 26px; font-weight: 600; letter-spacing: -.02em; }
+  p { margin: 0; color: var(--ws-secondary); font-size: 15px; line-height: 1.8; text-wrap: balance; }
+  small { margin-top: 17px; color: var(--ws-muted); font-size: 12px; line-height: 1.7; }
+}
+.paper {
+  position: relative; isolation: isolate; width: 76px; height: 72px;
+  display: grid; place-items: center; color: var(--ws-accent-ink);
+  &::before, &::after {
+    content: ''; position: absolute; z-index: -1; width: 49px; height: 61px;
+    border-radius: 9px; border: 1px solid var(--ws-accent-border);
+  }
+  &::before { background: var(--ws-accent-soft); transform: translate(-8px, -3px) rotate(-13deg); }
+  &::after { background: var(--ws-surface); transform: translate(6px, 2px) rotate(9deg); box-shadow: var(--ws-shadow); }
+  svg { transform: translate(6px, 2px); }
+}
+.firstActions {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px;
+  button { min-height: 43px; padding: 9px 19px; font-size: 14px; border-radius: var(--ws-radius-small); }
+  button.button { border-color: var(--ws-line); color: var(--ws-ink); }
+  @media (max-width: 380px) { flex-direction: column; width: 100%; max-width: 240px; }
+}
 .listTools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 24px;
   h2 { margin: 0; font-size: 16px; font-weight: 500; }
   h2 span { margin-left: 10px; color: var(--ws-muted); font-size: 12px; font-weight: 400; }

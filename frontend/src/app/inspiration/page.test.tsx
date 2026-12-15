@@ -339,7 +339,7 @@ describe('InspirationPage', () => {
   it('uses the supplied workspace settings without a second settings request', async () => {
     const openSettings = vi.fn();
     const controller = { settings: { enabled: false, consentedAt: null, nextEligibleAt: null, lastAttemptAt: null, lastStatus: null, lastReason: null, lastContextReason: null }, loading: false, saving: false, error: null, refetch: vi.fn(), setEnabled: vi.fn() };
-    render(<WorkspaceContext.Provider value={{ navigate: vi.fn(), requestAction: vi.fn(), registerEditor: vi.fn(), setRecentNotes: vi.fn(), openSettings, inspirationSettings: controller }}><InspirationPage /></WorkspaceContext.Provider>);
+    render(<WorkspaceContext.Provider value={{ navigate: vi.fn(), requestAction: vi.fn(), registerEditor: vi.fn(), openSettings, inspirationSettings: controller }}><InspirationPage /></WorkspaceContext.Provider>);
     await waitFor(() => expect(screen.getByRole('button', { name: '为我研究一条灵感' })).toBeEnabled());
     expect(mockGetSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '管理定期发现' }));

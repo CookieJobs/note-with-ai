@@ -22,7 +22,7 @@ vi.mock('./components/NoteWorkspaceEditor', () => ({ default: ({ onCancel }: { o
 vi.mock('./components/RelatedNotesDrawer', () => ({ default: ({ isOpen, onOpenNote }: { isOpen: boolean; onOpenNote: (id: string) => void }) => isOpen ? <aside aria-label="相关笔记"><button onClick={() => onOpenNote('n2')}>另一篇相关笔记</button></aside> : null }));
 
 const note = { _id: 'n1', title: '一条记录', contentText: '真实正文', content: '真实正文', createdAt: '2026-10-24T01:00:00.000Z', revision: 1 } as Note;
-const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: mocks.request, registerEditor: vi.fn(() => vi.fn()), setRecentNotes: vi.fn() };
+const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: mocks.request, registerEditor: vi.fn(() => vi.fn()) };
 const renderPage = () => render(<WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>);
 
 describe('notes workspace', () => {

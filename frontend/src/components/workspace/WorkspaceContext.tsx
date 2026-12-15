@@ -1,6 +1,6 @@
 /*
-Input: 工作区外壳提供的导航、编辑会话与最近笔记
-Output: 页面共享工作区接口，包括顶栏挂载点和聊天历史的批量操作
+Input: 工作区外壳提供的导航、编辑会话与账户设置
+Output: 页面共享工作区接口，包括笔记导入、顶栏挂载点和聊天历史的批量操作
 Pos: frontend/src/components/workspace
 Note: 修改时同步本目录 README。
 */
@@ -25,7 +25,6 @@ export type WorkspaceChatNavigation = {
   onDeleteSessions: (ids: string[]) => void;
 };
 
-export type WorkspaceRecentNote = { id: string; title: string; href: string };
 export type WorkspaceEditor = {
   isDirty: () => boolean;
   isSaving: () => boolean;
@@ -37,10 +36,12 @@ export type WorkspaceContextValue = {
   navigate: (href: string) => void;
   requestAction: (action: () => void) => void;
   registerEditor: (editor: WorkspaceEditor) => () => void;
-  setRecentNotes: (notes: WorkspaceRecentNote[]) => void;
+  returnFromProfile?: () => void;
   setNoteEditorActive?: (active: boolean) => void;
   topbarBack?: HTMLDivElement | null;
   topbarActions?: HTMLDivElement | null;
+  openNoteImport?: () => void;
+  noteImportVersion?: number;
   refreshNotesCalendar?: () => void;
   user?: User | null;
   openSettings?: (tab?: WorkspaceSettingsTab) => void;

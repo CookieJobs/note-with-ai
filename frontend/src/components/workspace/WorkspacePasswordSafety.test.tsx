@@ -15,7 +15,6 @@ vi.mock('../../services/proactiveQuestions', () => ({
 }));
 vi.mock('../../services/inspirationService', () => ({ getUnviewedInspirationCount: async () => 0 }));
 vi.mock('../../hooks/useInspirationSettings', () => ({ useInspirationSettings: () => ({ settings: { enabled: false }, loading: false, saving: false, error: null, refetch: vi.fn(), setEnabled: vi.fn() }) }));
-vi.mock('./useWorkspaceRecentNotes', () => ({ useWorkspaceRecentNotes: () => ({ recentNotes: [], setRecentNotes: vi.fn(), status: 'ready', retry: vi.fn() }) }));
 vi.mock('../../services/userService', () => ({ updateProfile: vi.fn(), changePassword: m.changePassword }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 

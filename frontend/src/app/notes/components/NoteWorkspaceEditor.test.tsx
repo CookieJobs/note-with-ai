@@ -7,7 +7,7 @@ import NoteWorkspaceEditor from './NoteWorkspaceEditor';
 const note = { _id: 'n1', title: '原题', content: '正文', contentText: '正文', contentJson: null, revision: 1 } as Note;
 let registered: WorkspaceEditor;
 const unregister = vi.fn();
-const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: vi.fn((action) => action()), setRecentNotes: vi.fn(), registerEditor: vi.fn((editor) => { registered = editor; return unregister; }) };
+const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: vi.fn((action) => action()), registerEditor: vi.fn((editor) => { registered = editor; return unregister; }) };
 
 describe('NoteWorkspaceEditor', () => {
   it('returns to reading when saving an unchanged note, without an empty write', async () => {

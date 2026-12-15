@@ -1,6 +1,6 @@
 /*
 Input: 真实卡片列表、只读搜索/月历、highlight 来源、对话与主动提问来源标记、新建意图与持久工作区
-Output: 列表、笔记发现、阅读、侧栏讨论与编辑流程；保留来源返回与未保存保护
+Output: 列表、旧笔记导入、笔记发现、阅读、侧栏讨论与编辑流程；保留来源返回与未保存保护
 Pos: notes 页面入口；修改时同步 ./README.md
 */
 'use client';
@@ -9,9 +9,8 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { createPortal } from 'react-dom';
 import dynamicComponent from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, PencilLine, Plus, Search, X } from 'lucide-react';
+import { ArrowLeft, FileUp, PencilLine, Plus, Search, X } from 'lucide-react';
 import { getUser, isAuthenticated } from '../../utils/auth';
-import { noteReferenceDisplay } from '../../utils/noteReference';
 import { readChatSourceReturn, type ChatSourceReturn } from '../../utils/chatSourceReturn';
 import WorkspaceBackButton from '../../components/workspace/WorkspaceBackButton';
 import { useWorkspace } from '../../components/workspace/WorkspaceContext';
@@ -64,7 +63,7 @@ function NotesContent() {
   const listScroll = useRef(0);
   const createdNote = useRef<Note | null>(null);
   const user = useAuthGuard({ isAuthenticated, getUser, routerPush: router.push, redirectTo: '/auth' });
-  const { notes, isLoading, isSuccess, deleteNote, createNote, updateNote, refreshRecommendCache, meltFrost, refetchNotes,
+  const { notes, isLoading, isFetching, isSuccess, deleteNote, createNote, updateNote, refreshRecommendCache, meltFrost, refetchNotes,
     loadMoreNotes, hasMoreNotes, isLoadingMore, loadMoreError } = useNotes(user, { onError: setError });
   const [searchInput, setSearchInput] = useState('');
   const [query, setQuery] = useState('');
@@ -73,7 +72,10 @@ function NotesContent() {
   const scrollPositions = useRef(new Map<string, number>());
   const lastOpened = useRef<string | null>(null);
   const lastOpenedIndex = useRef(0);
-  const search = useNoteSearch(user?.id ?? null, query, readVersion);
+  const search = useNoteSearch(user?.id ?? null, query, readVersion + (workspace?.noteImportVersion ?? 0));
+  const emptyLibrary = !!user?.id && isSuccess && !isLoading && !isFetching && !error
+    && !query && !searchInput && !notes.length && !hasMoreNotes;
+  const waitingForLibrary = !query && !notes.length && !error && (isLoading || isFetching || !user?.id);
   const { applyFrostLayers } = search;
   const clearFrost = useCallback(async (id: string) => {
     const layers = await meltFrost(id);
@@ -124,6 +126,11 @@ function NotesContent() {
   useEffect(() => {
     const root = listRef.current;
     const searchBox = inlineSearch.current;
+    if (emptyLibrary || waitingForLibrary) {
+      setSearchScrolledPast(false);
+      setTopSearchOpen(false);
+      return;
+    }
     if (!topbar || detail || !root || !searchBox || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.rootBounds && root.clientHeight > 0) {
@@ -132,7 +139,7 @@ function NotesContent() {
     }, {root});
     observer.observe(searchBox);
     return () => observer.disconnect();
-  }, [detail, topbar, user?.id]);
+  }, [detail, topbar, user?.id, emptyLibrary, waitingForLibrary]);
   useEffect(() => {
     if (detail) setTopSearchOpen(false);
   }, [detail]);
@@ -196,13 +203,6 @@ function NotesContent() {
     lastUser.current = user?.id;
     if (previousUser) { setEditing(null); setRelatedId(null); createdNote.current = null; setSearchInput(''); setQuery(''); scrollPositions.current.clear(); lastOpened.current = null; }
   }, [user?.id]);
-
-  const setRecentNotes = workspace?.setRecentNotes;
-  useEffect(() => {
-    // An initial/failed [] is not a confirmed empty library and must not replace a trusted projection.
-    if (!user?.id || !isSuccess) return;
-    setRecentNotes?.(notes.slice(0, 5).map((note) => ({ id: note._id, title: noteReferenceDisplay(note).label, href: '/notes?highlight=' + encodeURIComponent(note._id) })));
-  }, [notes, isSuccess, user?.id, setRecentNotes]);
 
   const updateFocusedNote = useCallback(async (...args: Parameters<typeof updateNote>) => {
     const ownership = captureMutation(args[0].noteId);
@@ -280,6 +280,21 @@ function NotesContent() {
   const renderDiscoveryLayout = (entry?: ReactNode, reader?: ReactNode) => <>
       <div ref={listRef} data-testid="notes-list-scroll" className={styles.scroll} hidden={detail || Boolean(reader)}
         onScroll={(event) => { if (!detail && !search.isLoading) { listScroll.current = event.currentTarget.scrollTop; scrollPositions.current.set(query, listScroll.current); } }}>
+        {waitingForLibrary ? <p role="status" className={styles.empty}>正在加载笔记…</p> :
+          emptyLibrary ? <section className={styles.firstNote} aria-labelledby="first-note-heading">
+            <div className={styles.paper} aria-hidden="true"><PencilLine size={25} strokeWidth={1.65} /></div>
+            <h1 id="first-note-heading">从一个想法开始</h1>
+            <p>记下今天的想法，或带来几篇旧笔记，和 AI 接着聊。</p>
+            <div className={styles.firstActions}>
+              <button type="button" className={styles.primaryButton} onClick={() => go('/notes?compose=1')}>
+                <Plus size={17} aria-hidden="true" />写第一篇笔记
+              </button>
+              <button type="button" className={styles.button} aria-haspopup="dialog" onClick={workspace?.openNoteImport}>
+                <FileUp size={17} aria-hidden="true" />导入旧笔记
+              </button>
+            </div>
+            <small>可以直接粘贴文字，或选择 TXT、Markdown 文件。</small>
+          </section> :
         <div className={styles.listPage} data-notes-list-page>
           <header className={styles.pageHeader}>
             <p className={styles.date}>{new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</p>
@@ -296,10 +311,11 @@ function NotesContent() {
           <div className={styles.feedLayout}>
             <div className={styles.feedMain} aria-busy={query ? search.isLoading : isLoading}>
               {(query ? search.error : error) && <div className={styles.error} role="alert">{query ? search.error : error} <button type="button" className={styles.button} onClick={() => { if (query) void search.retry(); else { setError(''); void refetchNotes(); } }}>重试</button></div>}
-              {(query ? search.isLoading : isLoading && !notes.length) ? <p className={styles.empty} role="status">{query ? '正在搜索笔记…' : '正在加载笔记…'}</p> : !listNotes.length && !(query ? search.error : error) ? <div className={styles.empty}>
-                <h3>{query ? '没有找到相关笔记' : '从一个想法开始'}</h3>
-                {query ? <button type="button" className={styles.button} onClick={() => { setSearchInput(''); setQuery(''); }}>清除搜索条件</button> : <p>写下此刻的思考，让它们慢慢产生联系。</p>}
-              </div> : <NotesFeed notes={listNotes} onOpen={openNote} onMelt={clearFrost} />}
+              {query && search.isLoading ? <p className={styles.empty} role="status">正在搜索笔记…</p>
+                : query && !listNotes.length && !search.error ? <div className={styles.empty}>
+                  <h3>没有找到相关笔记</h3>
+                  <button type="button" className={styles.button} onClick={clearSearch}>清除搜索条件</button>
+                </div> : <NotesFeed notes={listNotes} onOpen={openNote} onMelt={clearFrost} />}
               {!!listNotes.length && <footer className={styles.listFooter}>
                 {(query ? search.loadMoreError : loadMoreError) && <p role="alert" className={styles.error}>{query ? search.loadMoreError : loadMoreError}</p>}
                 {(query ? search.hasMore || search.loadMoreError : hasMoreNotes || loadMoreError) && <button type="button" className={styles.button} disabled={query ? search.isLoadingMore : isLoadingMore} onClick={() => { if (query) void search.loadMore(); else void loadMoreNotes(); }}>{(query ? search.isLoadingMore : isLoadingMore) ? '正在加载…' : (query ? search.loadMoreError : loadMoreError) ? '重试加载更早的笔记' : '加载更早的笔记'}</button>}
@@ -307,10 +323,10 @@ function NotesContent() {
               </footer>}
             </div>
           </div>
-        </div>
+        </div>}
       </div>
       {!detail && reader}
-      {!detail && !reader && topbar && (searchScrolledPast || topSearchOpen) && createPortal(renderTopSearch(), topbar)}
+      {!detail && !reader && !emptyLibrary && !waitingForLibrary && topbar && (searchScrolledPast || topSearchOpen) && createPortal(renderTopSearch(), topbar)}
     </>;
 
   return (

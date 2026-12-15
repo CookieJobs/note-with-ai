@@ -1,18 +1,18 @@
 vi.mock('../../services/proactiveQuestions', () => ({
   proactiveQuestionEndpoint: '/api/chat/proactive-question',
-  readProactiveQuestionPreferences: async () => ({ ok: false }),
+  readProactiveQuestionPreferences: async () => ({ ok: true, json: async () => ({ data: { automaticEnabled: true, feedback: [] } }) }),
 }));
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState, Suspense } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WorkspaceRoot from './WorkspaceRoot';
-import { useWorkspace, type WorkspaceChatNavigation, type WorkspaceContextValue, type WorkspaceRecentNote } from './WorkspaceContext';
+import { useWorkspace, type WorkspaceChatNavigation, type WorkspaceContextValue } from './WorkspaceContext';
 
-const { pathname, push, readUser, unread, profileSave, fetchNotes } = vi.hoisted(() => ({
-  pathname: vi.fn(), push: vi.fn(), readUser: vi.fn(), unread: vi.fn(), profileSave: vi.fn(), fetchNotes: vi.fn(),
+const { pathname, push, back, readUser, unread, profileSave, fetchNotes } = vi.hoisted(() => ({
+  pathname: vi.fn(), push: vi.fn(), back: vi.fn(), readUser: vi.fn(), unread: vi.fn(), profileSave: vi.fn(), fetchNotes: vi.fn(),
 }));
-vi.mock('next/navigation', () => ({ usePathname: pathname, useRouter: () => ({ push }) }));
+vi.mock('next/navigation', () => ({ usePathname: pathname, useRouter: () => ({ push, back }) }));
 vi.mock('../../utils/auth', () => ({ getUser: readUser, logout: vi.fn(), authFetch: fetchNotes }));
 vi.mock('../../app/notes/components/NotesCalendar', () => ({ default: () => null }));
 vi.mock('../../services/inspirationService', () => ({ getUnviewedInspirationCount: unread }));
@@ -27,13 +27,6 @@ function WorkspaceProbe() {
   useEffect(() => workspace?.registerChatNavigation?.(chatNavigation), [workspace?.registerChatNavigation]);
   return <><input aria-label="业务草稿" defaultValue="保留它" /><button onClick={() => workspace?.openSettings?.('inspiration')}>打开灵感设置</button><button onClick={() => workspace?.openSettings?.('account')}>打开账户设置</button></>;
 }
-function RecentNotesProbe({ notes }: { notes: WorkspaceRecentNote[] }) {
-  const setRecentNotes = useWorkspace()?.setRecentNotes;
-  useEffect(() => setRecentNotes?.(notes), [setRecentNotes, notes]);
-  return null;
-}
-const notesReply = (notes: { _id: string; title?: string; contentText?: string }[]) => ({ ok: true, json: async () => ({ success: true, data: { notes, pageInfo: { hasMore: true, nextCursor: 'next-page' } } }) });
-
 beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', { writable: true, value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
@@ -45,7 +38,7 @@ beforeEach(() => {
   localStorage.setItem('user', JSON.stringify({ id: 'u1', username: '测试用户', email: 'test@example.com', createdAt: '2026-10-20' }));
   readUser.mockImplementation(() => JSON.parse(localStorage.getItem('user') || 'null'));
   unread.mockResolvedValue(0);
-  fetchNotes.mockResolvedValue(notesReply([]));
+  fetchNotes.mockReset();
 });
 
 describe('首次切换主导航', () => {
@@ -90,110 +83,28 @@ describe('首次切换主导航', () => {
   });
 });
 
-describe('轻量最近笔记投影', () => {
-  it('loads the first five real notes on a cold profile entry without priming the notes query', async () => {
-    pathname.mockReturnValue('/profile');
-    fetchNotes.mockResolvedValue(notesReply([
-      { _id: 'note /1', title: '', contentText: '正文辨认文字' },
-      ...[2, 3, 4, 5, 6].map(id => ({ _id: `note-${id}`, title: `真实笔记${id}` })),
-    ]));
-    const queryClient = new QueryClient();
-    render(<QueryClientProvider client={queryClient}><WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot></QueryClientProvider>);
-    expect(await screen.findByRole('link', { name: '正文辨认文字' })).toHaveAttribute('href', '/notes?highlight=note%20%2F1');
-    const recent = screen.getByRole('region', { name: '最近笔记' });
-    expect(within(recent).getAllByRole('link')).toHaveLength(5);
-    expect(within(recent).queryByText('真实笔记6')).not.toBeInTheDocument();
-    expect(within(recent).queryByText('无标题')).not.toBeInTheDocument();
-    expect(fetchNotes).toHaveBeenCalledWith('/api/notes', expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(queryClient.getQueryData(['notes'])).toBeUndefined();
-  });
-  it('keeps a later authoritative page projection when the cold-entry request finishes late', async () => {
-    pathname.mockReturnValue('/profile');
-    let resolve!: (response: ReturnType<typeof notesReply>) => void;
-    fetchNotes.mockReturnValue(new Promise(r => { resolve = r; }));
-    render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    await waitFor(() => expect(fetchNotes).toHaveBeenCalledOnce());
-    act(() => workspaceValue!.setRecentNotes([{ id: 'canonical', title: '笔记页最新版本', href: '/notes?highlight=canonical' }]));
-    await act(async () => resolve(notesReply([{ _id: 'stale', title: '迟到旧版本' }])));
-    expect(screen.getByRole('link', { name: '笔记页最新版本' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '迟到旧版本' })).not.toBeInTheDocument();
-  });
-  it('does not show the previous user response after the workspace identity changes', async () => {
-    pathname.mockReturnValue('/profile');
-    let resolveA!: (response: ReturnType<typeof notesReply>) => void;
-    let resolveB!: (response: ReturnType<typeof notesReply>) => void;
-    fetchNotes.mockReturnValueOnce(new Promise(r => { resolveA = r; })).mockReturnValueOnce(new Promise(r => { resolveB = r; }));
-    render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    await waitFor(() => expect(fetchNotes).toHaveBeenCalledOnce());
-    localStorage.setItem('user', JSON.stringify({ id: 'u2', username: '用户B', email: 'b@example.com', createdAt: '2026-10-20' }));
-    fireEvent.click(screen.getByRole('button', { name: '打开账户设置' }));
-    await waitFor(() => expect(fetchNotes).toHaveBeenCalledTimes(2));
-    await act(async () => resolveB(notesReply([{ _id: 'b', title: '用户B的笔记' }])));
-    await act(async () => resolveA(notesReply([{ _id: 'a', title: '用户A的笔记' }])));
-    expect(screen.getByRole('link', { name: '用户B的笔记' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '用户A的笔记' })).not.toBeInTheDocument();
-  });
-  it('ignores the previous route response and retains the current route projection', async () => {
-    pathname.mockReturnValue('/profile');
-    let resolveOld!: (response: ReturnType<typeof notesReply>) => void;
-    fetchNotes.mockReturnValueOnce(new Promise(r => { resolveOld = r; })).mockResolvedValue(notesReply([{ _id: 'current', title: '当前路由记录' }]));
-    const view = render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    await waitFor(() => expect(fetchNotes).toHaveBeenCalledOnce());
-    pathname.mockReturnValue('/inspiration'); view.rerender(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(screen.queryByRole('region', { name: '最近笔记' })).not.toBeInTheDocument();
-    expect(fetchNotes).toHaveBeenCalledOnce();
-    pathname.mockReturnValue('/profile'); view.rerender(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(await screen.findByRole('link', { name: '当前路由记录' })).toBeInTheDocument();
-    await act(async () => resolveOld(notesReply([{ _id: 'old', title: '旧路由迟到记录' }])));
-    expect(screen.queryByRole('link', { name: '旧路由迟到记录' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '当前路由记录' })).toBeInTheDocument();
-  });
-  it('aborts a pending projection on unmount and isolates the next shell', async () => {
-    pathname.mockReturnValue('/profile');
-    let resolve!: (response: ReturnType<typeof notesReply>) => void;
-    fetchNotes.mockReturnValueOnce(new Promise(r => { resolve = r; })).mockResolvedValue(notesReply([]));
-    const view = render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    await waitFor(() => expect(fetchNotes).toHaveBeenCalledOnce());
-    const signal = fetchNotes.mock.calls[0][1].signal as AbortSignal;
-    view.unmount();
-    expect(signal.aborted).toBe(true);
-    render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(await screen.findByText('还没有笔记。')).toBeInTheDocument();
-    await act(async () => resolve(notesReply([{ _id: 'old', title: '卸载后迟到记录' }])));
-    expect(screen.queryByRole('link', { name: '卸载后迟到记录' })).not.toBeInTheDocument();
-  });
-  it('distinguishes loading, failure and a successful empty list, and lets a failure retry', async () => {
-    pathname.mockReturnValue('/profile');
-    let reject!: (error: Error) => void;
-    fetchNotes.mockReturnValueOnce(new Promise((_, r) => { reject = r; })).mockResolvedValue(notesReply([]));
-    render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(await screen.findByText('正在加载最近笔记…')).toBeInTheDocument();
-    await act(async () => reject(new Error('网络不可用')));
-    expect(await screen.findByText('最近笔记加载失败。')).toBeInTheDocument();
-    expect(screen.queryByText('还没有笔记。')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '重试最近笔记' }));
-    expect(await screen.findByText('还没有笔记。')).toBeInTheDocument();
-    expect(screen.queryByText('最近笔记加载失败。')).not.toBeInTheDocument();
-  });
-  it('uses an empty notes-page registration as authoritative when leaving notes', async () => {
-    const notes: WorkspaceRecentNote[] = [];
-    const view = render(<WorkspaceRoot><RecentNotesProbe notes={notes} /></WorkspaceRoot>);
-    pathname.mockReturnValue('/profile'); view.rerender(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(await screen.findByText('还没有笔记。')).toBeInTheDocument();
-    expect(fetchNotes).not.toHaveBeenCalled();
-  });
-  it('does not refetch an accepted empty projection on settings or route changes', async () => {
-    pathname.mockReturnValue('/profile');
-    const view = render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(await screen.findByText('还没有笔记。')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '打开账户设置' }));
-    fireEvent.click(screen.getByRole('button', { name: '关闭设置' }));
-    pathname.mockReturnValue('/inspiration'); view.rerender(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
-    expect(fetchNotes).toHaveBeenCalledOnce();
-  });
-});
-
 describe('工作区边界与外观', () => {
+  it('protects a note draft on Profile entry and returns via browser history', () => {
+    const view = render(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
+    const sidebar = screen.getByRole('complementary', { name: '工作区侧栏' });
+    workspaceValue!.registerEditor({
+      isDirty: () => true, isSaving: () => false, save: async () => false, discard: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '账户菜单' }));
+    fireEvent.click(screen.getByRole('link', { name: '个人页面' }));
+    expect(push).not.toHaveBeenCalled();
+    expect(sidebar).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(push).toHaveBeenCalledExactlyOnceWith('/profile');
+
+    pathname.mockReturnValue('/profile');
+    view.rerender(<WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot>);
+    expect(sidebar).not.toBeInTheDocument();
+    expect(document.getElementById('workspace-content')).toHaveFocus();
+    act(() => workspaceValue!.returnFromProfile!());
+    expect(back).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { label: 'another account', persisted: { id: 'u2', username: '另一账户', email: 'other@example.com', createdAt: '2026-10-20' } },
     { label: 'a cleared identity', persisted: null },
@@ -224,7 +135,7 @@ describe('工作区边界与外观', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑资料' })).not.toBeInTheDocument());
     expect(within(screen.getByRole('dialog', { name: '设置' })).getByText('服务端名字')).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('user') || '{}')).toMatchObject({ id: 'u1', username: '服务端名字', avatar: 'preset:02' });
-    fireEvent.click(screen.getByRole('button', { name: '关闭设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
     expect(screen.getByRole('button', { name: '账户菜单' })).toHaveTextContent('服务端名字');
     expect(screen.getByRole('button', { name: '账户菜单' }).querySelector('img')).toHaveAttribute('src', '/avatars/profile-preset-02.svg');
   });
@@ -265,7 +176,11 @@ describe('工作区边界与外观', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开灵感设置' }));
     expect(await screen.findByRole('dialog', { name: '设置' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '定期为我寻找灵感' })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: '关闭设置' }));
+    expect(await screen.findByRole('switch', { name: /为我准备的问题/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '账户' }));
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.getByRole('button', { name: '修改密码' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
     expect(screen.getByRole('textbox', { name: '业务草稿' })).toHaveValue('保留它');
   });
   it('keeps settings beneath the shared account dialog and returns without clearing the page', async () => {
@@ -294,13 +209,35 @@ describe('工作区边界与外观', () => {
     expect(unread).not.toHaveBeenCalled();
   });
 
-  it.each(['/notes', '/chat', '/inspiration', '/profile'])('%s 有统一工作区与可折叠导航', async (path) => {
+  it.each(['/notes', '/chat', '/inspiration'])('%s 有统一工作区与可折叠导航', async (path) => {
     pathname.mockReturnValue(path);
     await act(async () => { render(<WorkspaceRoot><div>业务内容</div></WorkspaceRoot>); });
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }));
     expect(screen.getByRole('button', { name: '展开侧栏' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'AI 对话' })).toHaveAttribute('href', '/chat');
+  });
+
+  it('从其他页面的设置导入后保留草稿并使旧笔记列表缓存失效', async () => {
+    pathname.mockReturnValue('/inspiration');
+    const client = new QueryClient();
+    client.setQueryData(['notes'], []);
+    render(<QueryClientProvider client={client}><WorkspaceRoot><WorkspaceProbe /></WorkspaceRoot></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '账户菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    const settings = screen.getByRole('dialog', { name: '设置' });
+    fireEvent.click(within(settings).getByRole('button', { name: '导入笔记' }));
+    const paste = await screen.findByRole('textbox', { name: '粘贴笔记' });
+    fireEvent.change(paste, { target: { value: '昨天的读书笔记' } });
+    fireEvent.click(screen.getByRole('button', { name: '预览笔记' }));
+    fetchNotes.mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, data: { noteId: 'imported', duplicate: false } }) });
+    fireEvent.click(screen.getByRole('button', { name: '确认导入 1 篇' }));
+    fireEvent.click(await screen.findByRole('button', { name: '完成' }));
+    expect(settings).toBeVisible();
+    expect(client.getQueryState(['notes'])?.isInvalidated).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
+    expect(screen.getByRole('textbox', { name: '业务草稿' })).toHaveValue('保留它');
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('设置覆盖业务而不清空输入，偏好仅作用工作区', async () => {
@@ -315,7 +252,7 @@ describe('工作区边界与外观', () => {
     expect(root).toHaveAttribute('data-reading-size', 'large');
     expect(document.documentElement).not.toHaveAttribute('data-theme');
     expect(document.documentElement).not.toHaveClass('dark');
-    fireEvent.click(screen.getByRole('button', { name: '关闭设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
     expect(screen.getByRole('textbox', { name: '业务草稿' })).toHaveValue('未保存的文字');
     await waitFor(() => expect(JSON.parse(localStorage.getItem('nwai.workspace.preferences.v1') || '{}').theme).toBe('dark'));
   });

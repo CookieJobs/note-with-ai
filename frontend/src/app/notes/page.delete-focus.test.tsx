@@ -5,7 +5,7 @@ import { WorkspaceContext, type WorkspaceContextValue } from '../../components/w
 import NotesPage from './page';
 
 const mocks = vi.hoisted(() => ({
-  push: vi.fn(), remove: vi.fn(), recent: vi.fn(),
+  push: vi.fn(), remove: vi.fn(),
   userId: 'focus-user', highlight: 'focus-note',
   notes: [{ _id: 'focus-note', title: '阅读焦点', content: '真实阅读正文', contentText: '真实阅读正文', contentJson: null, revision: 1, createdAt: '2026-10-24T00:00:00Z', updatedAt: '2026-10-24T00:00:00Z' }],
 }));
@@ -16,7 +16,7 @@ vi.mock('./hooks/useNotes', () => ({
   NoteWriteConflict: class extends Error {},
   useNotes: () => ({ notes: mocks.notes, isLoading: false, isSuccess: true, createNote: vi.fn(), updateNote: vi.fn(), deleteNote: mocks.remove, refreshRecommendCache: vi.fn(), refetchNotes: vi.fn(), loadMoreNotes: vi.fn(), hasMoreNotes: false, isLoadingMore: false }),
 }));
-const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: (action) => action(), registerEditor: vi.fn(() => vi.fn()), setRecentNotes: mocks.recent };
+const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: (action) => action(), registerEditor: vi.fn(() => vi.fn()) };
 
 describe('real reading menu and page delete confirmation focus', () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.userId = 'focus-user'; mocks.highlight = 'focus-note'; });

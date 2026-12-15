@@ -1,6 +1,6 @@
 # 页面组合与路由边界
 
-[layout.tsx](layout.tsx) 保留 Providers、键盘辅助、UUID 与提示服务，通过 [WorkspaceRoot](../components/workspace/WorkspaceRoot.tsx) 将 `/notes`、`/chat`、`/inspiration`、`/profile` 放入持久工作区。登录、注册、重置密码和全部 `/admin/**` 不进入工作区主题；不因共享 context 存在而跳过认证检查。
+[layout.tsx](layout.tsx) 保留 Providers、键盘辅助、UUID 与提示服务，通过 [WorkspaceRoot](../components/workspace/WorkspaceRoot.tsx) 将 `/notes`、`/chat`、`/inspiration`、`/profile` 放入共享外壳。侧边栏用于笔记、对话与灵感，个人页使用全宽布局。登录、注册、重置密码和全部 `/admin/**` 不进入工作区主题；不因共享 context 存在而跳过认证检查。
 
 页面组合真实 hooks/services，公共导航与弹层由[工作区](../components/workspace/README.md)协调。产品范围以 [PRODUCT.md](../../../PRODUCT.md) 为准，视觉规则以 [DESIGN.md](../../../DESIGN.md) 为准，业务边界见[现行架构](../../../ARCHITECTURE_DOCUMENTATION.md)。
 

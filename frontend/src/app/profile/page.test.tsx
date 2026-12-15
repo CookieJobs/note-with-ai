@@ -8,7 +8,7 @@ import { WorkspaceContext, type WorkspaceContextValue } from '../../components/w
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
-  router: { push: vi.fn() },
+  router: { push: vi.fn(), replace: vi.fn() },
   isAuthenticated: vi.fn(),
   getUser: vi.fn(),
   getProfileAnalysis: vi.fn(),
@@ -29,7 +29,6 @@ vi.mock('../../services/profileService', () => ({
   getStats: mocks.getStats,
 }));
 vi.mock('../../services/userService', () => ({ updateProfile: mocks.updateProfile, changePassword: mocks.changePassword }));
-vi.mock('../../components/TopNavigation', () => ({ default: () => <div data-testid="top-navigation" /> }));
 vi.mock('../../services/inspirationService', () => ({ getUnviewedInspirationCount: async () => 0 }));
 vi.mock('../../hooks/useInspirationSettings', () => ({ useInspirationSettings: () => ({ settings: null, loading: false, saving: false, error: null, refetch: vi.fn(), setEnabled: vi.fn() }) }));
 vi.mock('sonner', () => ({ toast: { info: mocks.toastInfo, success: mocks.toastSuccess, error: mocks.toastError } }));
@@ -93,6 +92,14 @@ describe('ProfilePage', () => {
     expect(await screen.findByText('使用统计')).toBeInTheDocument();
     expect(mocks.push).not.toHaveBeenCalled();
     expect(mocks.getStats).toHaveBeenCalledTimes(1);
+  });
+
+  it('直接打开个人页时，可经页内返回按钮进入笔记首页', async () => {
+    render(<Providers><WorkspaceRoot><ProfilePage /></WorkspaceRoot></Providers>);
+    await screen.findByRole('heading', { name: '测试用户', level: 1 });
+    expect(screen.queryByRole('complementary', { name: '工作区侧栏' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
+    expect(mocks.router.replace).toHaveBeenCalledExactlyOnceWith('/notes');
   });
 
   it('不请求或渲染每日推荐', async () => {
@@ -440,7 +447,8 @@ describe('ProfilePage', () => {
   });
 
   it('修改密码弹窗仍可打开并提交有效凭据', async () => {
-    render(<ProfilePage />);
+    render(<Providers><WorkspaceRoot><ProfilePage /></WorkspaceRoot></Providers>);
+    fireEvent.click(await screen.findByRole('button', { name: '账户设置' }));
     fireEvent.click(await screen.findByRole('button', { name: '修改密码' }));
     vi.useFakeTimers();
     fireEvent.change(screen.getByPlaceholderText('输入当前密码'), { target: { value: 'current123' } });
@@ -452,7 +460,8 @@ describe('ProfilePage', () => {
   });
   it('密码保存期间禁关闭且连续提交只发送一次', async () => {
     mocks.changePassword.mockReturnValue(new Promise(() => {}));
-    render(<ProfilePage />);
+    render(<Providers><WorkspaceRoot><ProfilePage /></WorkspaceRoot></Providers>);
+    fireEvent.click(await screen.findByRole('button', { name: '账户设置' }));
     fireEvent.click(await screen.findByRole('button', { name: '修改密码' }));
     fireEvent.change(screen.getByPlaceholderText('输入当前密码'), { target: { value: 'current123' } });
     fireEvent.change(screen.getByPlaceholderText('至少8位，包含字母和数字'), { target: { value: 'newpass123' } });
@@ -469,7 +478,7 @@ describe('ProfilePage', () => {
     mocks.getProfileAnalysis.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }))
       .mockResolvedValueOnce(analysis({ userProfile: { ...profile, summary: '新账户画像' }, profileStatus: 'ready' }));
     mocks.getStats.mockResolvedValueOnce(stats({ totalNotes: 80 })).mockResolvedValueOnce(stats({ totalNotes: 6 }));
-    const value: WorkspaceContextValue = { user: mocks.getUser(), navigate: vi.fn(), requestAction: vi.fn(), registerEditor: vi.fn(), setRecentNotes: vi.fn(), openSettings: vi.fn(), openAccountDialog: vi.fn() };
+    const value: WorkspaceContextValue = { user: mocks.getUser(), navigate: vi.fn(), requestAction: vi.fn(), registerEditor: vi.fn(), openSettings: vi.fn(), openAccountDialog: vi.fn() };
     const { rerender } = render(<WorkspaceContext.Provider value={value}><ProfilePage /></WorkspaceContext.Provider>);
     expect(await screen.findByText('80')).toBeInTheDocument();
     rerender(<WorkspaceContext.Provider value={{ ...value, user: { ...value.user!, id: 'user-2', username: '新账户' } }}><ProfilePage /></WorkspaceContext.Provider>);
@@ -480,17 +489,19 @@ describe('ProfilePage', () => {
     expect(screen.getByText('新账户画像')).toBeInTheDocument();
   });
 
-  it('工作区个人页通过共享动作打开账户及外观，不重复挂载表单', async () => {
-    const value: WorkspaceContextValue = { user: { ...mocks.getUser(), username: '共享身份' }, navigate: vi.fn(), requestAction: vi.fn(), registerEditor: vi.fn(), setRecentNotes: vi.fn(), openSettings: vi.fn(), openAccountDialog: vi.fn() };
-    render(<WorkspaceContext.Provider value={value}><ProfilePage /></WorkspaceContext.Provider>);
-    expect(await screen.findByRole('heading', { level: 1, name: '共享身份' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '编辑资料' }));
-    fireEvent.click(screen.getByRole('button', { name: '修改密码' }));
-    fireEvent.click(screen.getByRole('button', { name: '外观设置' }));
-    expect(value.openAccountDialog).toHaveBeenNthCalledWith(1, 'profile');
-    expect(value.openAccountDialog).toHaveBeenNthCalledWith(2, 'password');
-    expect(value.openSettings).toHaveBeenCalledWith('appearance');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  it('个人页只提供账户设置入口，返回后保留画像状态和焦点', async () => {
+    render(<Providers><WorkspaceRoot><ProfilePage /></WorkspaceRoot></Providers>);
+    const entry = await screen.findByRole('button', { name: '账户设置' });
+    expect(screen.queryByRole('button', { name: '修改密码' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '外观设置' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '收起画像' }));
+    entry.focus();
+    fireEvent.click(entry);
+    expect(screen.getByRole('button', { name: '账户' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: '编辑资料' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回个人页面' }));
+    expect(entry).toHaveFocus();
+    expect(screen.getByRole('button', { name: '展开画像' })).toBeInTheDocument();
+    expect(mocks.getStats).toHaveBeenCalledTimes(1);
   });
-
 });

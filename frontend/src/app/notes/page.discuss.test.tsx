@@ -27,7 +27,7 @@ vi.mock('../../utils/auth', () => ({
 }));
 vi.mock('./hooks/useAuthGuard', () => ({ useAuthGuard: () => ({ id: mocks.userId }) }));
 vi.mock('./hooks/useNotes', () => ({ NoteWriteConflict: class extends Error {}, useNotes: () => ({ notes: mocks.notes, isLoading: false, isSuccess: true, createNote: vi.fn(), updateNote: vi.fn(), deleteNote: vi.fn(), refreshRecommendCache: vi.fn(), refetchNotes: vi.fn(), loadMoreNotes: vi.fn(), hasMoreNotes: false, isLoadingMore: false }) }));
-const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: mocks.protect, registerEditor: vi.fn(() => vi.fn()), setRecentNotes: vi.fn() };
+const context: WorkspaceContextValue = { navigate: vi.fn(), requestAction: mocks.protect, registerEditor: vi.fn(() => vi.fn()) };
 const page = () => <WorkspaceContext.Provider value={context}><NotesPage /></WorkspaceContext.Provider>;
 const mount = () => render(page());
 let history: IChat[];
