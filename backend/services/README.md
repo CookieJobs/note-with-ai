@@ -10,6 +10,11 @@
 
 验证：`noteListQueries.test.ts`、`noteReadQueries.test.ts`；真实 Mongo 查询测试 `noteReadQueries.mongo.test.ts` 默认跳过，只允许 `NOTE_READ_MONGO_TEST_URI=mongodb://127.0.0.1:27028/nwai_notes_feed_test_<suffix>` 的独立临时测试数据库，测试会清除该数据库，不能指向业务库。
 
+## 旧笔记导入
+
+`POST /api/notes/import` 每次接收一篇，由 [noteImport.ts](noteImport.ts) 校验 expectedUserId、title、text、可选的 date（北京时间 YYYY-MM-DD，不晚于今天）。以当前认证账号为准，预览账号不符则拒绝。服务端生成纯文字段落并调用 NoteUpdateOrchestrator，按原始日期零点设置创建时间，积雪从导入时间重新计时。普通新建接口不接受这些内部字段。
+
+同账号按首次导入的标题、正文和可选日期去重，不覆盖后续编辑，也不对普通笔记做全文查重。唯一索引冲突按账号回读，已导入返回 200 和 duplicate=true，新建返回 201 和 duplicate=false，均携带 noteId。仅首次写入调度富化并记录无正文的 note_imported 事件，避免误计为 note_created。测试见 [noteImport.test.ts](../tests/noteImport.test.ts)。
 ## 笔记时光冰封
 
 [noteFrost.ts](noteFrost.ts) 按笔记年龄投影最多 5 层积雪，首次为 2/7/21/60/180 天，清空后为 7/14/21/60/180 天。当前层数取本轮应结层数减去已擦层数，全部清空时重置本轮锚点。`POST /api/notes/:id/frost/melt` 经 [noteService.meltNoteFrost](noteService.ts) 按用户及原积雪状态条件更新，并在并发冲突时重新读取后重试。写入只更新积雪字段，保留正文 revision、`updatedAt` 及富化状态。普通 Note DTO 由 [toNoteDto](NoteUpdateOrchestrator.ts) 投影 `frostLayers`。验证入口为 `noteFrost.test.ts`、`noteService.test.ts`。

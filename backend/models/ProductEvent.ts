@@ -4,6 +4,7 @@ export const PRODUCT_EVENT_NAMES = [
   'user_registered',
   'user_active_day',
   'note_created',
+  'note_imported',
   'chat_turn_committed',
   'association_opened',
   'feedback_submitted',

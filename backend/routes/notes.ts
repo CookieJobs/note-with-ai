@@ -1,6 +1,6 @@
 /*
 Input: 当前认证账号、笔记读写参数与只读查询条件
-Output: 笔记路由、全库字面量搜索、北京时间月历与单层擦冰入口
+Output: 笔记路由、旧笔记导入、全库字面量搜索、北京时间月历与单层擦冰入口
 Pos: 笔记 API 路由；静态查询注册于 /:id 之前
 Note: 一旦我被更新，务必更新我的开头注释，以及所属的文件夹的 README
 */
@@ -34,6 +34,8 @@ router.get('/', authenticateToken, asyncHandler((req, res, next) => noteControll
 
 // 添加笔记
 router.post('/', authenticateToken, rejectRetiredKeywords, validate(createNoteSchema), asyncHandler((req, res, next) => noteController.createNote(req, res, next)));
+
+router.post('/import', authenticateToken, asyncHandler((req, res) => noteController.importNote(req, res)));
 
 // 聊天接口 (必须在 /:id 之前)
 router.post('/chat', authenticateToken, validate(chatNoteSchema), asyncHandler((req, res, next) => noteController.chat(req, res, next)));

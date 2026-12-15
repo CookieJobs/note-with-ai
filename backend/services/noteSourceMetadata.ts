@@ -24,7 +24,8 @@ export function sourceMetadata(note: SourceNote) {
     if (Array.isArray(node.content)) node.content.forEach(walk);
   };
   walk(note.contentJson);
-  if (!imageCount) {
+  // For structured documents only actual image nodes represent images.
+  if (!note.contentJson && !imageCount) {
     const markdownImages = [...body.matchAll(/!\[[^\]]*\]\(([^)]+)\)/gu)];
     const htmlImages = [...body.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/giu)];
     imageCount = markdownImages.length + htmlImages.length;

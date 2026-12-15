@@ -16,6 +16,14 @@ describe('note source metadata', () => {
     assert.equal(source.createdAt?.toISOString(), '2026-10-12T16:30:00.000Z');
   });
 
+  it('only infers markup images for legacy bodies without structured content', () => {
+    const contentText = '<img src="https://example.invalid/remote">';
+    const literal = sourceMetadata({ contentText, contentJson: { type: 'doc', content: [] } });
+    assert.equal(literal.firstImageSrc, undefined);
+    assert.equal(literal.sourceType, 'text');
+    assert.equal(sourceMetadata({ contentText }).firstImageSrc, 'https://example.invalid/remote');
+  });
+
   it('does not call an empty abnormal record an image note', () => {
     assert.equal(sourceMetadata({ contentText: '' }).sourceType, 'text');
     assert.equal(sourceMetadata({ contentText: '[图片]', contentJson: { type: 'doc', content: [{ type: 'image', attrs: { src: '/first' } }] } }).sourceType, 'image');

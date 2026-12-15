@@ -1,3 +1,4 @@
+import { importNote } from '../services/noteImport';
 import { parseSearchQuery, calendarMonthRange } from '../services/noteListQueries';
 import { Request, Response, NextFunction } from 'express';
 import { noteService } from '../services/noteService';
@@ -151,6 +152,16 @@ class NoteController {
     const user = await UserValidator.authenticateUser(req);
     const note = await noteService.getNote(user._id.toString(), id);
     ResponseHandler.success(res, { note }, '获取笔记成功');
+  }
+
+  async importNote(req: Request, res: Response) {
+    const user = await UserValidator.authenticateUser(req);
+    try {
+      const result = await importNote(user._id.toString(), req.body);
+      ResponseHandler.success(res, result, result.duplicate ? '已导入过' : '导入成功', result.duplicate ? 200 : 201);
+    } catch (error) {
+      mapNoteWriteError(error);
+    }
   }
 
   // POST /

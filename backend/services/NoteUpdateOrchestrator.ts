@@ -60,6 +60,7 @@ export type CreateNoteInput = {
   title?: string;
   /** Internal durable create identity; never accepted by the ordinary note HTTP API. */
   stableNoteId?: string;
+  imported?: { fingerprint: string; originalDate?: Date };
 };
 
 export type UpdateNoteInput = {
@@ -314,7 +315,7 @@ export class NoteUpdateOrchestrator {
     this.scheduler = dependencies.scheduler;
   }
 
-  async create(input: CreateNoteInput): Promise<NoteWriteResult> {
+  async create(input: CreateNoteInput): Promise<NoteWriteResult & { duplicate?: true }> {
     const body = prepareBody(input.body);
     const title = normalizeTitle(input.title === undefined ? '' : input.title);
     const revision = 1;
@@ -327,6 +328,10 @@ export class NoteUpdateOrchestrator {
     try {
       const creation = {
         userId: input.userId,
+        ...(input.imported && {
+          importFingerprint: input.imported.fingerprint,
+          ...(input.imported.originalDate && { createdAt: input.imported.originalDate, frostThawedAt: new Date() }),
+        }),
         content: body.content,
         contentText: body.contentText,
         contentJson: body.contentJson,
@@ -347,6 +352,10 @@ export class NoteUpdateOrchestrator {
         created = await Note.create(creation) as unknown as NoteRecord;
       }
     } catch (error) {
+      if (input.imported && (error as { code?: number }).code === 11000) {
+        const existing = await Note.findOne({ userId: input.userId, importFingerprint: input.imported.fingerprint });
+        if (existing) return { ...this.toResult(existing as unknown as NoteRecord), duplicate: true };
+      }
       if (input.stableNoteId && (error as { code?: number }).code === 11000) {
         const existing = await Note.findOne({ _id: input.stableNoteId, userId: input.userId });
         if (!existing) throw new NoteWriteError('NOTE_NOT_FOUND', '笔记已删除或不可访问，不会重复创建', 404);
@@ -356,7 +365,7 @@ export class NoteUpdateOrchestrator {
     }
     const result = this.toResult(created);
     await scheduleDiscoveryBestEffort(input.userId, result.note);
-    trackProductEventBestEffort({ name: 'note_created', userId: input.userId, source: 'server', properties: {} });
+    trackProductEventBestEffort({ name: input.imported ? 'note_imported' : 'note_created', userId: input.userId, source: 'server', properties: {} });
     for (const artifact of ARTIFACTS) {
       this.scheduler.schedule({ noteId: result.note._id, userId: input.userId, sourceRevision: revision, artifact });
     }

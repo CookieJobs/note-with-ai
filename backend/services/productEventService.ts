@@ -7,6 +7,7 @@ const propertySchemas = {
   user_registered: z.object({}).strict(),
   user_active_day: z.object({}).strict(),
   note_created: z.object({}).strict(),
+  note_imported: z.object({}).strict(),
   chat_turn_committed: z.object({}).strict(),
   association_opened: z.object({ surface: z.enum(['notes', 'chat']) }).strict(),
   feedback_submitted: z.object({}).strict(),
